@@ -10,12 +10,14 @@ publish = false
 
 [workspace.dependencies]
 anyhow = "1.0.105"
+argon2 = { version = "0.6.0", features = ["zeroize"] }
 axum = "0.8.9"
 base64 = "0.23.1"
 bytesize = { version = "2.9.0", features = ["serde"] }
 chacha20poly1305 = { version = "0.11.0", features = ["zeroize"] }
 clap = { version = "4.6.10", features = ["derive", "env"] }
 figment = { version = "0.10.19", features = ["toml", "env"] }
+getrandom = "0.4.4"
 http-body-util = "0.1.5"
 humantime-serde = "1.1.1"
 ipnet = { version = "2.12.3", features = ["serde"] }
@@ -31,6 +33,7 @@ tracing-subscriber = { version = "0.3.23", features = ["env-filter", "json", "fm
 url = { version = "2", features = ["serde"] }
 uuid = { version = "1.29.3", features = ["v7"] }
 zeroize = "1.9.2"
+zxcvbn = "3.1.2"
 
 [workspace.lints.rust]
 unsafe_code = "forbid"
@@ -41,6 +44,13 @@ dbg_macro = "warn"
 expect_used = "warn"
 todo = "warn"
 unwrap_used = "warn"
+
+# Password hashing is far too slow unoptimised; keep tests and local runs fast.
+[profile.dev.package.argon2]
+opt-level = 3
+
+[profile.dev.package.blake2]
+opt-level = 3
 
 [profile.release]
 codegen-units = 1

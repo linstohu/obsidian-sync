@@ -15,6 +15,12 @@ use sqlx::{
 
 use crate::crypto::{MasterKey, MasterKeyError};
 
+mod admins;
+mod audit;
+
+pub use admins::NewAdmin;
+pub use audit::{ActorKind, AuditRecord};
+
 static MIGRATOR: Migrator = sqlx::migrate!("./migrations");
 
 /// Known plaintext sealed under the master key to detect a wrong key at startup.
@@ -197,6 +203,11 @@ impl Store {
         self.meta_get(key)
             .await?
             .ok_or(StoreError::CorruptMeta("meta row vanished"))
+    }
+
+    /// Whether a master key has already been recorded in this store.
+    pub async fn has_master_key(&self) -> Result<bool, StoreError> {
+        Ok(self.meta_get(META_MASTER_KEY_CHECK).await?.is_some())
     }
 
     /// Verifies `key` against the check value recorded in the store, recording

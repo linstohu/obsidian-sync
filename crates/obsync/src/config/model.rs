@@ -227,6 +227,7 @@ impl Default for AdminLoginBudget {
 pub struct CouchDbConfig {
     pub url: Url,
     pub admin_user: String,
+    /// Generated on first start when missing; CouchDB must read the same file.
     pub admin_password_file: PathBuf,
 }
 
@@ -235,7 +236,7 @@ impl Default for CouchDbConfig {
         Self {
             url: defaults::couchdb_url(),
             admin_user: "admin".to_owned(),
-            admin_password_file: PathBuf::from("/run/secrets/couchdb_admin_password"),
+            admin_password_file: PathBuf::from("/secrets/couchdb_admin_password"),
         }
     }
 }
@@ -244,6 +245,7 @@ impl Default for CouchDbConfig {
 #[serde(default, deny_unknown_fields)]
 pub struct StorageConfig {
     pub path: PathBuf,
+    /// Generated on first start when missing and the store is new.
     pub master_key_file: PathBuf,
     #[serde(with = "humantime_serde")]
     pub audit_retention: Duration,
@@ -253,7 +255,7 @@ impl Default for StorageConfig {
     fn default() -> Self {
         Self {
             path: PathBuf::from("/data/obsync.db"),
-            master_key_file: PathBuf::from("/run/secrets/master_key"),
+            master_key_file: PathBuf::from("/data/master_key"),
             audit_retention: Duration::from_secs(180 * 24 * 60 * 60),
         }
     }

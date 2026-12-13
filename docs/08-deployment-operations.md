@@ -38,74 +38,86 @@ admin.access = "private"，allowed_cidrs = ["192.168.1.0/24"]
 
 ## 2. 安装
 
+部署者只需要决定两件事：**设备访问同步服务的地址**和**管理入口的开放方式**。其余机密全部在首次启动时自动生成。
+
 ```
-$ docker run --rm -it -v ./obsync:/out ghcr.io/<org>/obsync init
-  ? 设备访问同步服务使用的地址：https://sync.example.com
-  ? 管理入口开放方式：private / public
-  ? （private）允许访问管理入口的网络：127.0.0.1/32
-  ? （public）管理入口地址：https://admin.example.com
-  ? 前置代理地址（没有可留空）：
-  ? 管理员用户名：admin
-  ? 管理员密码：********（强度检查）
-  → ./obsync/config.toml
-  → ./obsync/secrets/couchdb_admin_password
-  → ./obsync/secrets/master_key
-  → ./obsync/secrets/admin_password
-  → ./obsync/compose.yaml
-$ cd obsync && docker compose up -d
-$ docker compose exec obsync obsync doctor
+$ mkdir obsync && cd obsync
+$ curl -fsSLO https://<发布地址>/compose.yaml
+$ curl -fsSLO https://<发布地址>/config.toml     # 修改 sync.public_url 与 admin.access
+$ docker compose up -d
+$ docker compose logs obsync                    # 首次启动时显示一次初始管理员密码
 ```
 
-首次启动创建管理员后，`init` 会提示删除 `secrets/admin_password`。
+也可以用 `obsync init` 交互式生成 `config.toml` 与 `compose.yaml`（只生成配置，不生成机密）。
 
-主密钥文件的内容是 32 个随机字节的标准 Base64 编码（可以带结尾换行），不使用 `init` 时可用 `openssl rand -base64 32 > secrets/master_key` 生成。
+### 2.1 首次启动时自动生成的内容
 
-### 2.1 参考 `compose.yaml`
+| 内容 | 默认位置 | 规则 |
+|---|---|---|
+| CouchDB 管理员密码 | `/secrets/couchdb_admin_password`（共享卷） | 文件不存在时生成 32 字节随机数（URL 安全 Base64）。CouchDB 容器从同一个卷读取 |
+| 主密钥 | `/data/master_key` | 文件不存在**且控制存储从未记录过主密钥**时生成 32 字节随机数（标准 Base64）。控制存储已经记录过主密钥而文件缺失时**拒绝启动**，绝不生成替代密钥 |
+| 初始管理员 | 控制存储 | 控制存储中没有任何管理员时创建，见下文 |
+
+生成的文件权限为 `0600`，所在目录为 `0700`；生成是排他的（`O_EXCL`），并发启动不会互相覆盖。
+
+**初始管理员**：
+
+- 用户名取 `OBSYNC_ADMIN_USERNAME`，默认 `admin`。
+- 部署者设定了 `OBSYNC_ADMIN_PASSWORD` 或 `OBSYNC_ADMIN_PASSWORD_FILE`（二者只能设其一）：按密码策略检查后使用，不满足策略则拒绝启动。
+- 没有设定：生成一个 20 位的易输入密码（如 `k7m2q-x9tfa-3hwze-p4nrb`，约 99 bit 熵），**只在首次启动时向标准错误输出显示一次**（不经过结构化日志），并要求首次登录时修改。
+- 已经存在管理员时，上述环境变量被忽略并告警，建议从环境中移除。
+
+主密钥和 CouchDB 管理员密码也可以由部署者预先放置（例如指向 `/run/secrets/...`），此时 obsync 只读取不生成。主密钥文件的格式是 32 字节的标准 Base64（可用 `openssl rand -base64 32` 生成）。
+
+### 2.2 参考 `compose.yaml`
+
+obsync 必须先于 CouchDB 启动：它负责生成 CouchDB 管理员密码，CouchDB 等到密码文件出现后再启动；obsync 自己在连接 CouchDB 时等待其就绪。
 
 ```yaml
 services:
-  couchdb:
-    image: couchdb:3.5
-    restart: unless-stopped
-    environment:
-      COUCHDB_USER: admin
-      COUCHDB_PASSWORD_FILE: /run/secrets/couchdb_admin_password
-    secrets: [couchdb_admin_password]
-    volumes: [couchdb-data:/opt/couchdb/data]
-    networks: [internal]
-    healthcheck:
-      test: ["CMD", "curl", "-fsS", "http://127.0.0.1:5984/_up"]
-      interval: 10s
-      retries: 6
-
   obsync:
     image: ghcr.io/<org>/obsync:1
     restart: unless-stopped
-    depends_on:
-      couchdb: { condition: service_healthy }
     environment:
       OBSYNC_CONFIG: /etc/obsync/config.toml
-      OBSYNC_ADMIN_USERNAME: admin
-      OBSYNC_ADMIN_PASSWORD_FILE: /run/secrets/admin_password
-    secrets: [couchdb_admin_password, master_key, admin_password]
+      # 可选：OBSYNC_ADMIN_USERNAME、OBSYNC_ADMIN_PASSWORD(_FILE)
     volumes:
       - ./config.toml:/etc/obsync/config.toml:ro
-      - obsync-data:/data
+      - obsync-data:/data            # 控制存储与主密钥
+      - obsync-secrets:/secrets      # 与 CouchDB 共享的机密
     ports:
       - "8080:8080"
       - "127.0.0.1:8081:8081"
     networks: [internal]
 
+  couchdb:
+    image: couchdb:3.5
+    restart: unless-stopped
+    depends_on:
+      obsync: { condition: service_started }
+    # 等待 obsync 生成管理员密码，再交给官方入口脚本完成初始化
+    entrypoint: ["/bin/sh", "-c"]
+    command:
+      - |
+        while [ ! -s /secrets/couchdb_admin_password ]; do sleep 1; done
+        export COUCHDB_PASSWORD="$$(cat /secrets/couchdb_admin_password)"
+        exec tini -- /docker-entrypoint.sh /opt/couchdb/bin/couchdb
+    environment:
+      COUCHDB_USER: admin
+    volumes:
+      - couchdb-data:/opt/couchdb/data
+      - obsync-secrets:/secrets:ro
+    networks: [internal]             # 不映射任何端口
+
 networks:
   internal: {}
 volumes:
-  couchdb-data: {}
   obsync-data: {}
-secrets:
-  couchdb_admin_password: { file: ./secrets/couchdb_admin_password }
-  master_key:             { file: ./secrets/master_key }
-  admin_password:         { file: ./secrets/admin_password }
+  obsync-secrets: {}
+  couchdb-data: {}
 ```
+
+> CouchDB 容器的入口命令依赖官方镜像的入口脚本，发布前以实际镜像验证（见 [09](09-roadmap.md)）。
 
 ## 3. 配置参考
 
@@ -159,11 +171,11 @@ global_surge      = { failures = 30, window = "1m", max_delay = "5s" }
 [couchdb]
 url               = "http://couchdb:5984"
 admin_user        = "admin"
-admin_password_file = "/run/secrets/couchdb_admin_password"
+admin_password_file = "/secrets/couchdb_admin_password"   # 不存在时自动生成
 
 [storage]
 path              = "/data/obsync.db"
-master_key_file   = "/run/secrets/master_key"
+master_key_file   = "/data/master_key"                    # 不存在时自动生成（仅新安装）
 audit_retention   = "180d"
 
 [log]
@@ -181,8 +193,10 @@ format            = "json"
 - `private` 模式下 `allowed_cidrs` 为空，或包含 `0.0.0.0/0`、`::/0`。
 - `public` 模式下 `public_url` 缺失或不是 `https://`。
 - 两个监听地址相同。
-- 主密钥文件缺失、内容不是 32 字节的 Base64 编码，或与控制存储中的校验值不匹配。
-- 没有管理员，且未提供初始管理员配置。
+- 主密钥文件内容不是 32 字节的 Base64 编码，或与控制存储中的校验值不匹配。
+- 主密钥文件缺失，但控制存储已经记录过主密钥。
+- 机密文件存在但为空。
+- 需要创建初始管理员，但部署者设定的用户名或密码不满足策略。
 
 以下情况**启动但告警**：
 
@@ -195,7 +209,7 @@ format            = "json"
 | 命令 | 说明 |
 |---|---|
 | `obsync serve` | 运行服务（容器默认命令） |
-| `obsync init` | 交互式生成配置、机密与 `compose.yaml` |
+| `obsync init` | 交互式生成 `config.toml` 与 `compose.yaml` |
 | `obsync admin create` | 创建管理员 |
 | `obsync admin reset-password <用户名>` | 重置密码并使其会话失效 |
 | `obsync admin list` | 列出管理员 |

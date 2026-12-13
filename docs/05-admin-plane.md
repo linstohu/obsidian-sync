@@ -141,10 +141,12 @@
 
 ## 6. 管理员的初始化
 
-- 网关启动时，如果控制存储中没有任何管理员：
-  1. 读取初始管理员配置（`OBSYNC_ADMIN_USERNAME` 与 `OBSYNC_ADMIN_PASSWORD` / `OBSYNC_ADMIN_PASSWORD_FILE`），通过密码策略检查后创建管理员；
-  2. 没有提供时，**拒绝启动**，提示运行 `obsync admin create`。
-- 一旦存在管理员，初始管理员配置在之后的启动中被忽略，日志中给出提示，建议从环境中移除。
+- 网关启动时，如果控制存储中没有任何管理员，就创建初始管理员，用户名取 `OBSYNC_ADMIN_USERNAME`（默认 `admin`）：
+  1. 部署者设定了 `OBSYNC_ADMIN_PASSWORD` 或 `OBSYNC_ADMIN_PASSWORD_FILE`：通过密码策略检查后使用；不满足策略则拒绝启动。
+  2. 没有设定：生成一个易输入的强密码，只在首次启动时向标准错误输出显示一次，并把该管理员标记为"首次登录必须修改密码"。
+- 被标记为必须修改密码的管理员登录后，除修改密码与登出外的所有管理 API 都返回 `403 {"error":{"code":"password_change_required"}}`，控制台直接进入修改密码页面。
+- 一旦存在管理员，初始管理员配置在之后的启动中被忽略，日志中给出告警，建议从环境中移除。
+- 创建初始管理员写入审计（`admin.created`，操作者为 `system`），审计中只记录密码来源（生成 / 设定），不记录密码。
 - 忘记密码：在主机上执行 `obsync admin reset-password <用户名>`，同时使该管理员的所有会话失效。
 
 ## 7. CouchDB 运维

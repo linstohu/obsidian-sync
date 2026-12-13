@@ -12,6 +12,7 @@ CREATE TABLE admins (
   id                  TEXT PRIMARY KEY,
   username            TEXT NOT NULL UNIQUE,
   password_hash       TEXT NOT NULL,
+  must_change_password INTEGER NOT NULL DEFAULT 0 CHECK (must_change_password IN (0, 1)),
   password_changed_at INTEGER NOT NULL,
   created_at          INTEGER NOT NULL,
   last_login_at       INTEGER

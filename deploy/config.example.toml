@@ -22,11 +22,15 @@ allowed_cidrs = ["127.0.0.1/32"]
 [couchdb]
 url = "http://couchdb:5984"
 admin_user = "admin"
-admin_password_file = "/run/secrets/couchdb_admin_password"
+# Generated on first start if missing. CouchDB reads the same file through a
+# shared volume (see docs/08-deployment-operations.md §2).
+admin_password_file = "/secrets/couchdb_admin_password"
 
 [storage]
 path = "/data/obsync.db"
-master_key_file = "/run/secrets/master_key"
+# Generated on first start if missing (new installations only). Back it up
+# together with the data; without it stored secrets cannot be decrypted.
+master_key_file = "/data/master_key"
 
 [log]
 level = "info"

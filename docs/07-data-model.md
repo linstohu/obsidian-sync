@@ -24,6 +24,7 @@ CREATE TABLE admins (
   id                  TEXT PRIMARY KEY,
   username            TEXT NOT NULL UNIQUE,
   password_hash       TEXT NOT NULL,          -- Argon2id PHC 字符串
+  must_change_password INTEGER NOT NULL DEFAULT 0,  -- 1：首次登录必须修改（密码由系统生成）
   password_changed_at INTEGER NOT NULL,
   created_at          INTEGER NOT NULL,
   last_login_at       INTEGER

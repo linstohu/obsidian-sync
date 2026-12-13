@@ -3,6 +3,7 @@
 //! See `docs/02-architecture.md` for the module layout and dependency rules:
 //! `plane → domain / policy → store / couch`.
 
+pub mod bootstrap;
 pub mod cli;
 pub mod config;
 pub mod couch;

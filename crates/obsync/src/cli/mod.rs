@@ -5,12 +5,22 @@ use std::path::PathBuf;
 use anyhow::Context as _;
 use clap::{Args, Parser, Subcommand};
 
+use zeroize::Zeroizing;
+
 use crate::{
+    bootstrap::{self, AdminBootstrap, InitialAdmin, Provenance},
     config::Config,
-    crypto::MasterKey,
+    crypto::{PasswordHasher, random},
     observe, plane,
     store::{MasterKeyCheck, MigrationReport, Store},
 };
+
+/// Environment variables for the initial administrator; read only while the
+/// control store has no administrator.
+const ENV_ADMIN_USERNAME: &str = "OBSYNC_ADMIN_USERNAME";
+const ENV_ADMIN_PASSWORD: &str = "OBSYNC_ADMIN_PASSWORD";
+const ENV_ADMIN_PASSWORD_FILE: &str = "OBSYNC_ADMIN_PASSWORD_FILE";
+const DEFAULT_ADMIN_USERNAME: &str = "admin";
 
 #[derive(Debug, Parser)]
 #[command(
@@ -97,15 +107,58 @@ async fn migrate(args: ConfigArgs) -> anyhow::Result<()> {
 async fn serve(args: ConfigArgs) -> anyhow::Result<()> {
     let config = prepare(&args)?;
 
-    // Startup order follows docs/02-architecture.md §4.5.
+    let initial_admin = initial_admin_from_env()?;
+
+    // Startup order follows docs/02-architecture.md §4.5. The CouchDB
+    // password comes first: the CouchDB container waits for this file.
+    let couchdb_password_file = &config.couchdb.admin_password_file;
+    let (_couchdb_password, provenance) =
+        bootstrap::ensure_secret_file(couchdb_password_file, || Ok(random::machine_secret()?))?;
+    if provenance == Provenance::Generated {
+        tracing::info!(path = %couchdb_password_file.display(), "generated CouchDB admin password");
+    }
+
     let store = open_store(&config).await?;
-    let master_key = MasterKey::load(&config.storage.master_key_file)?;
+
+    let master_key_file = &config.storage.master_key_file;
+    let (master_key, provenance) = bootstrap::ensure_master_key(master_key_file, &store).await?;
+    if provenance == Provenance::Generated {
+        tracing::warn!(
+            path = %master_key_file.display(),
+            "generated a new master key; back it up together with the data directory",
+        );
+    }
     match store.verify_master_key(&master_key).await? {
-        MasterKeyCheck::Initialised => {
-            tracing::info!("master key recorded; keep it with your backups");
-        }
+        MasterKeyCheck::Initialised => tracing::info!("master key recorded in the control store"),
         MasterKeyCheck::Verified => tracing::debug!("master key verified"),
     }
+
+    match bootstrap::ensure_admin(&store, &PasswordHasher::production(), &initial_admin).await? {
+        AdminBootstrap::AlreadyPresent { password_ignored } => {
+            if password_ignored {
+                tracing::warn!(
+                    "{ENV_ADMIN_PASSWORD} / {ENV_ADMIN_PASSWORD_FILE} is ignored because an \
+                     administrator already exists; remove it from the environment"
+                );
+            }
+        }
+        AdminBootstrap::Created {
+            username,
+            generated_password: Some(password),
+        } => {
+            print_generated_admin_password(&username, &password);
+            tracing::warn!(
+                username,
+                "created the initial administrator with a generated password (printed once to \
+                 stderr); it must be changed at first login",
+            );
+        }
+        AdminBootstrap::Created {
+            username,
+            generated_password: None,
+        } => tracing::info!(username, "created the initial administrator"),
+    }
+
     let installation_id = store.installation_id().await?;
 
     let bound = plane::Bound::bind(&config).await?;
@@ -122,6 +175,52 @@ async fn serve(args: ConfigArgs) -> anyhow::Result<()> {
     store.close().await;
     tracing::info!("obsync stopped");
     Ok(())
+}
+
+/// Reads the initial administrator settings from the environment.
+fn initial_admin_from_env() -> anyhow::Result<InitialAdmin> {
+    let non_empty = |name: &str| {
+        std::env::var(name)
+            .ok()
+            .filter(|value| !value.trim().is_empty())
+    };
+
+    let username = non_empty(ENV_ADMIN_USERNAME).map_or_else(
+        || DEFAULT_ADMIN_USERNAME.to_owned(),
+        |name| name.trim().to_owned(),
+    );
+    let password = match (
+        non_empty(ENV_ADMIN_PASSWORD),
+        non_empty(ENV_ADMIN_PASSWORD_FILE),
+    ) {
+        (Some(_), Some(_)) => {
+            anyhow::bail!("set only one of {ENV_ADMIN_PASSWORD} and {ENV_ADMIN_PASSWORD_FILE}")
+        }
+        (Some(password), None) => Some(Zeroizing::new(password)),
+        (None, Some(path)) => {
+            let contents =
+                Zeroizing::new(std::fs::read_to_string(&path).with_context(|| {
+                    format!("failed to read {ENV_ADMIN_PASSWORD_FILE} ({path})")
+                })?);
+            Some(Zeroizing::new(
+                contents.trim_end_matches(['\r', '\n']).to_owned(),
+            ))
+        }
+        (None, None) => None,
+    };
+    Ok(InitialAdmin { username, password })
+}
+
+/// Shows a generated administrator password exactly once. Written straight
+/// to stderr rather than through structured logging so that it never reaches
+/// log pipelines as a field.
+fn print_generated_admin_password(username: &str, password: &str) {
+    let rule = "=".repeat(64);
+    eprintln!(
+        "\n{rule}\n  obsync: initial administrator created\n\n    username: {username}\n    \
+         password: {password}\n\n  This password is shown only once.\n  \
+         You will be asked to change it at first login.\n{rule}\n"
+    );
 }
 
 /// Resolves on SIGINT or SIGTERM.
