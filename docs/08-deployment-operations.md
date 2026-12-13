@@ -58,6 +58,8 @@ $ docker compose exec obsync obsync doctor
 
 首次启动创建管理员后，`init` 会提示删除 `secrets/admin_password`。
 
+主密钥文件的内容是 32 个随机字节的标准 Base64 编码（可以带结尾换行），不使用 `init` 时可用 `openssl rand -base64 32 > secrets/master_key` 生成。
+
 ### 2.1 参考 `compose.yaml`
 
 ```yaml
@@ -179,7 +181,7 @@ format            = "json"
 - `private` 模式下 `allowed_cidrs` 为空，或包含 `0.0.0.0/0`、`::/0`。
 - `public` 模式下 `public_url` 缺失或不是 `https://`。
 - 两个监听地址相同。
-- 主密钥文件缺失、长度不是 32 字节，或与控制存储中的校验值不匹配。
+- 主密钥文件缺失、内容不是 32 字节的 Base64 编码，或与控制存储中的校验值不匹配。
 - 没有管理员，且未提供初始管理员配置。
 
 以下情况**启动但告警**：
@@ -220,7 +222,8 @@ format            = "json"
 ## 6. 升级
 
 - 版本号遵循语义化版本；同一主版本内保证配置与控制存储向前兼容。
-- 控制存储只做前向迁移。`serve` 启动时发现待执行的迁移，先用 `VACUUM INTO` 在 `/data/backups/` 生成快照，再执行迁移；任何一步失败都拒绝启动，数据保持原状。
+- 控制存储只做前向迁移。`serve` 或 `migrate` 发现待执行的迁移时，先用 `VACUUM INTO` 在控制存储所在目录的 `backups/` 下生成快照（`obsync.db.pre-<版本>.<毫秒时间戳>`），再执行迁移；任何一步失败都拒绝启动。全新安装不生成快照。
+- 控制存储的结构版本高于当前程序所支持的版本时（即降级），拒绝启动。
 - 发布说明中列出经过测试的 CouchDB 与 LiveSync 版本。
 
 ## 7. 备份与恢复

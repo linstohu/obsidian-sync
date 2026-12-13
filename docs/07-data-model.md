@@ -8,14 +8,14 @@
 | 认证缓存、失败预算、锁定、限流、熔断、在线状态 | 进程内存 | 重启后清空 |
 | 笔记数据 | CouchDB | 持久 |
 
-ID 使用 UUIDv7 文本；时间使用 UTC 毫秒时间戳。
+ID 使用 UUIDv7 文本；时间使用 UTC 毫秒时间戳。所有表都是 SQLite `STRICT` 表，列类型被严格检查；外键约束在每个连接上开启。迁移记录保存在 sqlx 的 `_sqlx_migrations` 表中，实际 DDL 以 `crates/obsync/migrations/` 为准。
 
 ## 2. 表结构
 
 ```sql
 -- 元数据
 CREATE TABLE meta (
-  key     TEXT PRIMARY KEY,   -- schema_version、master_key_check、installation_id
+  key     TEXT PRIMARY KEY,   -- master_key_check、installation_id
   value   TEXT NOT NULL
 );
 
