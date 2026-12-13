@@ -1,0 +1,41 @@
+# AGENTS.md
+
+给在本仓库工作的 AI 代理与协作者的说明。
+
+## 项目是什么
+
+obsync：自托管的 Obsidian 同步服务端。Rust 网关把 CouchDB 封装在内部，对外提供同步面（LiveSync 设备）与管理面（Web 控制台）。完整设计在 `docs/`，**设计文档是实现的依据**；实现与文档冲突时，先修改文档并说明原因，再修改代码。
+
+## 目录
+
+- `crates/obsync/` — 网关：同步面、管理面、调和器、命令行（单一二进制，内嵌 `web/` 构建产物）
+- `web/` — 控制台前端（React + Vite + TypeScript）
+- `deploy/` — 参考部署
+- `docs/` — 设计文档（入口：`docs/README.md`）
+
+## 不可违背的安全约束
+
+1. **CouchDB 永不暴露**：不映射端口，只在容器内部网络可达；一切外部访问必须经过 obsync。
+2. **设备认证只用 HTTP Basic**：login + token；token 由服务端生成，只存 SHA-256 摘要，常量时间比较。没有 JWT、没有 Cookie 会话、没有任何认证回退。
+3. **身份隔离**：同步面与管理面是两个监听、两棵路由树。设备凭据只在同步面有效，管理员凭据只在管理面有效。
+4. **CouchDB 管理员凭据只用于调和器与管理面的运维逻辑**，绝不出现在同步面的代码路径中；同步转发只使用仓库的存储账号。
+5. 转发时**移除客户端的 `Authorization` / `Cookie` 等认证信息**，注入存储账号凭据；移除上游的 `Set-Cookie`。
+6. 同步面请求范围**默认拒绝**，只放行 `docs/04-sync-plane.md` 中的白名单。
+7. **永不记录**机密：token、密码、Authorization、Cookie、存储账号密码、主密钥。
+8. 认证与授权失败对外表现一致（统一 401），真实原因只写审计。
+9. **管理员认证只用用户名 + 密码**（Argon2id），不使用 Passkey / WebAuthn。管理入口的开放方式由 `admin.access`（`private` / `public`）决定；`public` 必须经可信代理走 HTTPS。
+10. **机密只通过文件提供**（`*_file` 配置项）；唯一例外是初始管理员密码。
+11. 管理操作只修改控制存储中的期望状态，CouchDB 的变更由调和器完成。
+
+## 约定
+
+- Rust：`cargo fmt`、`cargo clippy --all-targets -- -D warnings` 必须通过；库代码错误用 `thiserror`，入口用 `anyhow`。
+- 依赖方向：`plane → domain / policy → store / couch`；`policy` 与 `domain` 不依赖 HTTP 与 IO。
+- 部署平台相关的信息只能来自 `config`，不得在业务模块中判断部署环境。
+- 前端：TypeScript strict；API 类型由 obsync 生成的 OpenAPI 生成，不手写。
+- 文档与界面文案使用中文；代码标识符与提交信息使用英文。
+- TLS、域名、反向代理不属于本产品，不要为此编写代码。
+
+## 常用命令
+
+尚未建立工程骨架，M1 时补充。

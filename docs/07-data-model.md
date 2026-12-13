@@ -1,0 +1,166 @@
+# 07 · 数据模型
+
+## 1. 存放位置
+
+| 数据 | 位置 | 生命周期 |
+|---|---|---|
+| 用户、仓库、存储账号、设备、管理员、会话、告警、审计 | 控制存储（SQLite，WAL） | 持久 |
+| 认证缓存、失败预算、锁定、限流、熔断、在线状态 | 进程内存 | 重启后清空 |
+| 笔记数据 | CouchDB | 持久 |
+
+ID 使用 UUIDv7 文本；时间使用 UTC 毫秒时间戳。
+
+## 2. 表结构
+
+```sql
+-- 元数据
+CREATE TABLE meta (
+  key     TEXT PRIMARY KEY,   -- schema_version、master_key_check、installation_id
+  value   TEXT NOT NULL
+);
+
+-- 管理员
+CREATE TABLE admins (
+  id                  TEXT PRIMARY KEY,
+  username            TEXT NOT NULL UNIQUE,
+  password_hash       TEXT NOT NULL,          -- Argon2id PHC 字符串
+  password_changed_at INTEGER NOT NULL,
+  created_at          INTEGER NOT NULL,
+  last_login_at       INTEGER
+);
+
+CREATE TABLE admin_sessions (
+  id_sha256     BLOB PRIMARY KEY CHECK (length(id_sha256) = 32),
+  admin_id      TEXT NOT NULL REFERENCES admins(id) ON DELETE CASCADE,
+  created_at    INTEGER NOT NULL,
+  last_seen_at  INTEGER NOT NULL,
+  reauth_at     INTEGER,
+  ip            TEXT NOT NULL,
+  user_agent    TEXT
+);
+
+CREATE TABLE admin_known_ips (               -- 用于"新 IP 登录"告警
+  admin_id      TEXT NOT NULL REFERENCES admins(id) ON DELETE CASCADE,
+  ip            TEXT NOT NULL,
+  first_seen_at INTEGER NOT NULL,
+  PRIMARY KEY (admin_id, ip)
+);
+
+-- 用户
+CREATE TABLE users (
+  id            TEXT PRIMARY KEY,
+  name          TEXT NOT NULL UNIQUE,         -- ^[a-z0-9][a-z0-9-]{1,31}$，用于生成 login
+  display_name  TEXT NOT NULL,
+  note          TEXT,
+  status        TEXT NOT NULL CHECK (status IN ('active','disabled')),
+  created_at    INTEGER NOT NULL,
+  updated_at    INTEGER NOT NULL
+);
+
+-- 仓库（期望状态）
+CREATE TABLE vaults (
+  id               TEXT PRIMARY KEY,
+  user_id          TEXT NOT NULL REFERENCES users(id),
+  name             TEXT NOT NULL,
+  couch_db         TEXT NOT NULL UNIQUE,      -- v_<uuid 去掉连字符>
+  state            TEXT NOT NULL CHECK (state IN
+                     ('provisioning','ready','disabled','resetting','deleting')),
+  last_reconciled_at INTEGER,
+  last_error       TEXT,
+  retry_count      INTEGER NOT NULL DEFAULT 0,
+  created_at       INTEGER NOT NULL,
+  updated_at       INTEGER NOT NULL,
+  UNIQUE (user_id, name)
+);
+
+-- 存储账号
+CREATE TABLE storage_accounts (
+  id            TEXT PRIMARY KEY,
+  vault_id      TEXT NOT NULL REFERENCES vaults(id) ON DELETE CASCADE,
+  username      TEXT NOT NULL UNIQUE,         -- sa_<短 ID>
+  password_enc  BLOB NOT NULL,                -- nonce(24) || XChaCha20-Poly1305 密文
+  created_at    INTEGER NOT NULL,
+  rotated_at    INTEGER
+);
+
+-- 设备
+CREATE TABLE devices (
+  id                 TEXT PRIMARY KEY,
+  vault_id           TEXT NOT NULL REFERENCES vaults(id) ON DELETE CASCADE,
+  storage_account_id TEXT NOT NULL REFERENCES storage_accounts(id),
+  name               TEXT NOT NULL,
+  platform           TEXT CHECK (platform IN
+                       ('iphone','ipad','android','mac','windows','linux','other')),
+  login              TEXT NOT NULL UNIQUE,
+  token_sha256       BLOB NOT NULL CHECK (length(token_sha256) = 32),
+  access             TEXT NOT NULL CHECK (access IN ('read_write','read_only')),
+  status             TEXT NOT NULL CHECK (status IN ('active','disabled')),
+  created_at         INTEGER NOT NULL,
+  token_rotated_at   INTEGER NOT NULL,
+  first_seen_at      INTEGER,
+  last_seen_at       INTEGER,
+  last_ip            TEXT,
+  last_user_agent    TEXT
+);
+CREATE INDEX devices_vault ON devices(vault_id);
+
+-- 告警
+CREATE TABLE alerts (
+  id            TEXT PRIMARY KEY,
+  kind          TEXT NOT NULL,                -- 见 §3
+  severity      TEXT NOT NULL CHECK (severity IN ('info','warning','critical')),
+  target_kind   TEXT,
+  target_id     TEXT,
+  dedupe_key    TEXT NOT NULL,
+  message       TEXT NOT NULL,
+  detail        TEXT,                         -- JSON，不含机密
+  first_at      INTEGER NOT NULL,
+  last_at       INTEGER NOT NULL,
+  count         INTEGER NOT NULL DEFAULT 1,
+  resolved_at   INTEGER,                      -- 条件消失时自动解决
+  acked_at      INTEGER,
+  acked_by      TEXT
+);
+CREATE UNIQUE INDEX alerts_open ON alerts(dedupe_key) WHERE resolved_at IS NULL;
+
+-- 审计（只追加）
+CREATE TABLE audit_events (
+  id            TEXT PRIMARY KEY,
+  ts            INTEGER NOT NULL,
+  actor_kind    TEXT NOT NULL CHECK (actor_kind IN ('admin','device','system','cli','anonymous')),
+  actor_id      TEXT,
+  action        TEXT NOT NULL,                -- 见 §4
+  target_kind   TEXT,
+  target_id     TEXT,
+  ip            TEXT,
+  request_id    TEXT,
+  detail        TEXT                          -- JSON，不含机密
+);
+CREATE INDEX audit_ts ON audit_events(ts);
+CREATE INDEX audit_target ON audit_events(target_kind, target_id, ts);
+```
+
+## 3. 告警类型
+
+| kind | 级别 | 触发 | 自动解决 |
+|---|---|---|---|
+| `couchdb_unavailable` | critical | CouchDB 连续不可达 | 恢复后 |
+| `breaker_open` | warning | 熔断打开 | 关闭后 |
+| `reconcile_failed` | warning | 某仓库调和连续失败 | 调和成功后 |
+| `upstream_auth_rejected` | critical | 同步转发时上游返回 401/403 | 调和成功且不再出现后 |
+| `token_suspected_leak` | warning | 同一 login 多 IP 认证失败 | 轮换 token 后 |
+| `admin_login_new_ip` | info | 管理员从新 IP 登录 | 不自动解决 |
+| `admin_login_surge` | warning | 管理面全局登录失败激增 | 恢复正常后 |
+| `insecure_sync_url` | warning | `sync.public_url` 不是 HTTPS | 配置修改后 |
+
+## 4. 审计动作
+
+`auth.admin.login`、`auth.admin.login_failed`、`auth.admin.logout`、`auth.admin.password_changed`、`auth.device.failed`（按 login + IP 每分钟聚合）、`lockout.set`、`lockout.cleared`、`admin.created`、`admin.deleted`、`user.*`、`vault.created`、`vault.state_changed`、`vault.compacted`、`vault.reset`、`vault.deleted`、`storage_account.rotated`、`device.created`、`device.updated`、`device.token_rotated`、`device.deleted`、`device.first_seen`、`sync.forbidden`（按设备 + 路由类别每分钟聚合）、`system.started`、`system.config_warning`。
+
+## 5. 约束
+
+- 设备的存储账号必须属于同一仓库，由领域层校验。
+- 认证通过条件：设备 `active` ∧ 仓库 `ready` ∧ 用户 `active`。
+- 不能删除最后一个管理员。
+- 审计保留期默认 180 天，后台任务按天清理。
+- 设备在线信息在内存中聚合，每 30 秒批量写入。

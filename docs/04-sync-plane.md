@@ -1,0 +1,157 @@
+# 04 · 同步面
+
+同步面只服务 LiveSync 插件。对插件而言，它就像一个"只有一个数据库的 CouchDB"。
+
+## 1. 处理管线
+
+| 步骤 | 处理 | 失败时 |
+|---|---|---|
+| 1 | CORS：预检请求直接应答 | —— |
+| 2 | 解析客户端 IP | —— |
+| 3 | 失败预算预检 | `429` + `Retry-After` |
+| 4 | 设备认证（见 [03 §4](03-security.md)） | `401` |
+| 5 | 授权：设备、仓库、用户状态 | `401`（与认证失败一致） |
+| 6 | 数据库绑定 | `403` |
+| 7 | 请求范围策略 | `403` / `400` / `413` |
+| 8 | 单设备限流与并发 | `429` + `Retry-After` |
+| 9 | 熔断 | `503` + `Retry-After` |
+| 10 | 流式转发 | 见 §5 |
+| 11 | 记录在线状态与指标 | —— |
+
+网关自己产生的错误都使用 CouchDB 的错误格式 `{"error": "...", "reason": "..."}`，让插件按熟悉的方式处理。
+
+## 2. 客户端 IP
+
+- 默认使用 TCP 对端地址。
+- 只有当对端地址在 `sync.trusted_proxies` 中时才读取 `X-Forwarded-For`，从右向左取第一个不在可信列表中的地址。
+- 客户端 IP 用于失败预算、在线状态展示和审计。
+
+## 3. 数据库绑定
+
+- 设备绑定的数据库名在连接信息中直接下发，网关不改写数据库名，因此也不需要改写响应体。
+- 路径第一段按百分号编码解码一次后，必须**完全等于**绑定的数据库名。
+- 拒绝包含空段、`.`、`..` 的路径，以及数据库名中出现编码后的 `/`。
+
+## 4. 请求范围策略
+
+默认拒绝。路径解码一次后匹配，转发时使用原始路径。
+
+### 4.1 `read_only` 与 `read_write` 都允许
+
+| 方法 | 路径 | 约束 |
+|---|---|---|
+| GET, HEAD | `/{db}`、`/{db}/` | |
+| GET | `/{db}/_changes` | 见 §4.4 |
+| POST | `/{db}/_changes` | `filter` 只能是 `_doc_ids` 或 `_selector` |
+| GET, POST | `/{db}/_all_docs` | |
+| POST | `/{db}/_bulk_get` | |
+| POST | `/{db}/_revs_diff` | |
+| GET, HEAD | `/{db}/{docid}`、`/{db}/{docid}/{attachment}` | `docid` 不以 `_` 开头 |
+| GET, PUT | `/{db}/_local/{id}` | 复制检查点。只读设备也必须能写检查点才能完成复制 |
+
+### 4.2 仅 `read_write` 允许
+
+| 方法 | 路径 | 约束 |
+|---|---|---|
+| POST | `/{db}/_bulk_docs` | body 中任何文档的 `_id` 都不能以 `_design/` 开头 |
+| PUT, DELETE | `/{db}/{docid}`、`/{db}/{docid}/{attachment}` | `docid` 不以 `_` 开头 |
+| DELETE | `/{db}/_local/{id}` | |
+
+### 4.3 其他一律拒绝
+
+包括但不限于：`/`、`/_session`、`/_all_dbs`、`/_dbs_info`、`/_node/*`、`/_config`、`/_users`、`/_replicator`、`/_replicate`、`/_active_tasks`、`/_scheduler/*`、`/_uuids`、`PUT /{db}`、`DELETE /{db}`、`/{db}/_security`、`/{db}/_purge`、`/{db}/_compact`、`/{db}/_view_cleanup`、`/{db}/_design/*`、`/{db}/_find`、`/{db}/_index`、`/{db}/_explain`，以及其他任何以 `_` 开头的段。
+
+```
+403 {"error":"forbidden","reason":"This operation is not permitted."}
+```
+
+被拒绝的请求按路由类别计入指标，并记录到设备维度，**不计入**认证失败预算。
+
+### 4.4 参数与 body 约束
+
+- 每条白名单路由有允许的查询参数集合，出现未知参数返回 `400`。
+- `_changes`：`feed` 只能是 `normal`、`longpoll`、`continuous`；`timeout` 与 `heartbeat` 最大 60 秒；`limit` 有上限。
+- body 大小上限 `sync.max_request_body`（默认 64 MiB）：先检查 `Content-Length`，转发过程中继续计数，超限立即中断并返回 `413`。
+- `_bulk_docs`：在大小上限内，用流式 JSON 解析检查每个文档的 `_id`，检查通过后再转发。其他请求的 body 不缓冲。
+
+> 白名单依据 PouchDB 复制协议与 LiveSync 的行为整理，实现时以真实插件流量校验（见 [09](09-roadmap.md)）。
+
+## 5. 转发
+
+### 5.1 请求
+
+- **移除**：`Authorization`、`Cookie`、`Proxy-Authorization`、所有 `X-Auth-CouchDB-*`、`X-Forwarded-*`、`Forwarded`，以及 hop-by-hop 头。
+- **注入**：`Authorization: Basic base64(存储账号:密码)`；`X-Request-Id`。
+- 存储账号密码在内存中缓存解密结果，账号轮换时失效。
+
+### 5.2 响应
+
+- **移除**：`Set-Cookie`、hop-by-hop 头。
+- 状态码、其余响应头、body 原样透传，不重新压缩。
+- 上游返回 `401` 或 `403`：说明存储账号或 `_security` 与期望状态不一致。网关向设备返回 `502`，立即触发该仓库的调和，并产生告警。这类错误**不计入**设备的失败预算，也**不计入**熔断。
+
+### 5.3 流式与超时
+
+- 请求与响应体全程流式（`_bulk_docs` 的检查除外），依赖 hyper 的背压。
+- 客户端断开时立即取消上游请求。
+- 上游连接池复用 keep-alive 连接。
+
+| 阶段 | 普通请求 | `_changes`（longpoll / continuous） |
+|---|---|---|
+| 建立上游连接 | 5 秒 | 5 秒 |
+| 等待响应头 | 60 秒 | `timeout` + 10 秒 |
+| body 空闲间隔 | 60 秒 | `max(heartbeat, timeout)` + 10 秒 |
+| 总时长 | 不限 | 不限 |
+
+## 6. 认证失败预算
+
+| 维度 | 默认规则 | 结果 |
+|---|---|---|
+| 客户端 IP | 10 分钟内 20 次失败 | 锁定该 IP |
+| (login, 客户端 IP) | 10 分钟内 5 次失败 | 锁定该组合 |
+| login | 1 小时内来自 3 个以上不同 IP 的失败 | **不锁定**，产生"token 可能泄露"告警 |
+
+- 锁定时长从 1 分钟开始，再次触发时翻倍，最长 1 小时。
+- 认证成功后清空该 (login, IP) 的计数和锁定级别。
+- login 不存在时只计入 IP 维度，避免攻击者用随意编造的 login 影响真实设备。
+- 不按 login 单独锁定，避免知道 login 的人把真实设备锁在外面。
+- 控制台可查看并解除锁定。
+
+## 7. 单设备限流与并发
+
+| 项 | 默认值 |
+|---|---|
+| 请求速率 | 令牌桶，每秒 20 个，突发 200 |
+| 同时处理中的请求 | 16 |
+| 同时挂起的 `_changes` 长连接 | 2 |
+
+超出时返回 `429` + `Retry-After`，与认证失败预算无关。
+
+## 8. 熔断
+
+| 项 | 默认值 |
+|---|---|
+| 统计窗口 | 30 秒滑动窗口 |
+| 打开条件 | 窗口内至少 20 个请求且失败率 ≥ 50%，或连续 5 次连接失败 |
+| 打开时长 | 15 秒；再次打开时翻倍，最长 2 分钟 |
+| 半开 | 放行少量探测请求；成功则关闭，失败则重新打开 |
+
+- 计为失败：连接失败、连接超时、等待响应头超时、`5xx`。
+- 不计为失败：`4xx`、客户端断开、长轮询的正常结束。
+- 熔断状态变化通过 SSE 推送并产生告警。
+
+## 9. CORS
+
+- 允许的来源：`sync.cors_origins`，默认 `app://obsidian.md`、`capacitor://localhost`、`http://localhost`，精确匹配后回显。
+- `Access-Control-Allow-Credentials: true`。
+- 允许的方法：`GET, HEAD, POST, PUT, DELETE, OPTIONS`。
+- 允许的请求头：`Authorization, Content-Type, Accept`，以及配置项追加的头。
+- 暴露的响应头：`ETag, Content-Type, Retry-After, X-Request-Id, X-Couch-Request-ID`。
+- 预检缓存 600 秒。
+- CouchDB 自身的 CORS 由调和器保持关闭。
+
+## 10. 在线状态
+
+- 每次认证成功时在内存中更新设备的最近活动时间、IP、User-Agent；每 30 秒批量写入控制存储。
+- 设备第一次认证成功时立即写入 `first_seen_at` 并推送 `device.connected` 事件。
+- 最近 5 分钟内有请求的设备视为在线。

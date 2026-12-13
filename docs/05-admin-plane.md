@@ -1,0 +1,183 @@
+# 05 · 管理面
+
+管理面服务管理员：控制台静态资源、管理 API、事件流、健康检查与指标。认证与会话的安全规则见 [03 §5](03-security.md)。
+
+## 1. 路由总览
+
+| 路径 | 需要登录 | 说明 |
+|---|---|---|
+| `/`、`/assets/*` | 否 | 控制台（内嵌的单页应用）；未知路径回退到 `index.html` |
+| `/api/auth/login` | 否 | 登录 |
+| `/healthz` | 否 | 进程存活 |
+| `/readyz` | 是 | 控制存储与 CouchDB 可用、首次调和已完成 |
+| `/metrics` | 是 | Prometheus 指标 |
+| `/api/*`（其余） | 是 | 管理 API |
+| `/api/events` | 是 | SSE 事件流 |
+
+`/readyz` 与 `/metrics` 也可以通过配置 `admin.metrics_cidrs` 允许指定网络免登录访问，便于接入监控系统。
+
+## 2. 入口守卫
+
+在任何路由处理之前执行：
+
+- `admin.access = "private"`：客户端 IP（按 `admin.trusted_proxies` 解析）不在 `admin.allowed_cidrs` 中时，直接关闭连接，不返回任何内容。
+- `admin.access = "public"`：不检查来源；但请求必须来自 `admin.trusted_proxies` 且带 `X-Forwarded-Proto: https`，否则返回 `421`，并在日志中提示配置错误。
+
+## 3. API 约定
+
+- 前缀 `/api`，请求与响应均为 JSON。
+- 错误格式：`{"error": {"code": "vault_name_taken", "message": "…", "details": {}}}`；`code` 稳定，可供前端做本地化。
+- 列表：游标分页（`?cursor=&limit=`），支持过滤参数。
+- 写操作返回完整的最新对象；涉及调和的写操作返回 `202` 与过程状态。
+- 需要重新验证的操作在验证过期时返回 `403 {"error":{"code":"reauth_required"}}`，前端弹出密码框后重试。
+- OpenAPI 规范由网关从代码生成，前端类型由规范生成。
+
+## 4. API 清单
+
+### 4.1 认证与管理员
+
+| 方法 | 路径 | 说明 |
+|---|---|---|
+| POST | `/api/auth/login` | 用户名 + 密码 |
+| POST | `/api/auth/logout` | |
+| POST | `/api/auth/reauth` | 重新输入密码 |
+| GET | `/api/auth/me` | 当前管理员 |
+| POST | `/api/auth/password` | 修改自己的密码（需要当前密码） |
+| GET | `/api/auth/sessions` | 自己的活跃会话 |
+| DELETE | `/api/auth/sessions/{id}` | 强制下线 |
+| GET | `/api/admins` | 管理员列表 |
+| POST | `/api/admins` | 添加管理员（重新验证） |
+| DELETE | `/api/admins/{id}` | 删除管理员（重新验证；不能删除最后一个） |
+
+### 4.2 概览与事件
+
+| 方法 | 路径 | 说明 |
+|---|---|---|
+| GET | `/api/overview` | 健康状态、熔断状态、未确认告警数、仓库与设备统计、在线设备 |
+| GET | `/api/events` | SSE，见 §5 |
+
+### 4.3 用户
+
+| 方法 | 路径 | 说明 |
+|---|---|---|
+| GET | `/api/users` | 列表（含仓库数、设备数） |
+| POST | `/api/users` | 创建 |
+| GET | `/api/users/{id}` | 详情 |
+| PATCH | `/api/users/{id}` | 修改名称、备注；停用或启用 |
+| DELETE | `/api/users/{id}` | 删除（重新验证；名下不能有仓库） |
+
+### 4.4 仓库
+
+| 方法 | 路径 | 说明 |
+|---|---|---|
+| GET | `/api/vaults` | 列表（含状态、大小、文档数、最近写入时间、设备数） |
+| POST | `/api/vaults` | 创建，返回 `202` |
+| GET | `/api/vaults/{id}` | 详情与 CouchDB 统计 |
+| PATCH | `/api/vaults/{id}` | 改名；停用或启用 |
+| POST | `/api/vaults/{id}/compact` | 压缩 |
+| POST | `/api/vaults/{id}/reset` | 重置数据（重新验证），返回 `202` |
+| POST | `/api/vaults/{id}/reconcile` | 立即调和 |
+| DELETE | `/api/vaults/{id}` | 删除（重新验证，需要在请求中带上仓库名确认），返回 `202` |
+| GET | `/api/vaults/{id}/storage-accounts` | 存储账号列表 |
+| POST | `/api/vaults/{id}/storage-accounts` | 新增存储账号 |
+| POST | `/api/vaults/{id}/storage-accounts/{aid}/rotate` | 轮换密码，对设备透明 |
+
+### 4.5 设备
+
+| 方法 | 路径 | 说明 |
+|---|---|---|
+| GET | `/api/devices` | 列表，可按用户、仓库、状态、在线情况过滤 |
+| POST | `/api/devices` | 创建；响应中**一次性**包含连接信息与 token |
+| GET | `/api/devices/{id}` | 详情（不含 token） |
+| PATCH | `/api/devices/{id}` | 改名、修改访问级别、更换存储账号、停用或启用 |
+| POST | `/api/devices/{id}/rotate-token` | 轮换 token；旧 token 立即失效；一次性返回新 token |
+| DELETE | `/api/devices/{id}` | 删除 |
+
+连接信息结构：
+
+```json
+{
+  "server_url": "https://sync.example.com",
+  "database": "v_0193c7…",
+  "username": "alice-iphone",
+  "password": "obs_…"
+}
+```
+
+`server_url` 来自配置项 `sync.public_url`。端到端加密口令不由服务端生成，也不经过服务端。
+
+### 4.6 安全与审计
+
+| 方法 | 路径 | 说明 |
+|---|---|---|
+| GET | `/api/security/lockouts` | 当前锁定（同步面与管理面） |
+| DELETE | `/api/security/lockouts/{key}` | 解除锁定 |
+| GET | `/api/alerts` | 告警列表 |
+| POST | `/api/alerts/{id}/ack` | 确认告警 |
+| GET | `/api/audit` | 审计日志，按时间、操作者、对象、动作过滤 |
+
+### 4.7 系统
+
+| 方法 | 路径 | 说明 |
+|---|---|---|
+| GET | `/api/system` | 版本、配置摘要（不含机密）、CouchDB 版本与检查结果 |
+| POST | `/api/system/check` | 立即执行一次完整检查与调和 |
+
+## 5. 事件流
+
+`GET /api/events`（SSE）推送以下事件，控制台据此更新缓存，无需轮询：
+
+| 事件 | 触发 |
+|---|---|
+| `vault.updated` | 仓库状态变化（创建、就绪、重置、删除进度） |
+| `device.connected` | 设备第一次认证成功 |
+| `device.presence` | 设备上线或离线 |
+| `lockout.changed` | 锁定产生或解除 |
+| `alert.raised` / `alert.resolved` | 告警变化 |
+| `breaker.changed` | 熔断状态变化 |
+| `health.changed` | CouchDB 可用性变化 |
+
+事件只包含对象 ID 与状态摘要，不包含机密。断线重连时使用 `Last-Event-ID` 补发，补发不了时前端整体刷新数据。
+
+## 6. 管理员的初始化
+
+- 网关启动时，如果控制存储中没有任何管理员：
+  1. 读取初始管理员配置（`OBSYNC_ADMIN_USERNAME` 与 `OBSYNC_ADMIN_PASSWORD` / `OBSYNC_ADMIN_PASSWORD_FILE`），通过密码策略检查后创建管理员；
+  2. 没有提供时，**拒绝启动**，提示运行 `obsync admin create`。
+- 一旦存在管理员，初始管理员配置在之后的启动中被忽略，日志中给出提示，建议从环境中移除。
+- 忘记密码：在主机上执行 `obsync admin reset-password <用户名>`，同时使该管理员的所有会话失效。
+
+## 7. CouchDB 运维
+
+管理面的写操作只修改控制存储中的期望状态，CouchDB 的变更全部由调和器完成（见 [02 §3](02-architecture.md)）。直接调用 CouchDB 的只有以下只读或无状态操作：
+
+| 操作 | CouchDB 调用 |
+|---|---|
+| 仓库统计 | `GET /{db}` |
+| 压缩 | `POST /{db}/_compact` |
+| 版本与节点检查 | `GET /`、`GET /_node/_local/_config/...` |
+
+### 7.1 仓库生命周期
+
+```
+            创建
+             │
+             ▼
+      ┌─────────────┐   调和完成   ┌────────┐  停用   ┌──────────┐
+      │ provisioning │────────────▶│ ready  │◀──────▶│ disabled │
+      └─────────────┘              └───┬────┘  启用   └────┬─────┘
+                                       │ 重置                │
+                                       ▼                     │
+                                 ┌───────────┐               │
+                                 │ resetting │──▶ ready      │
+                                 └───────────┘               │
+                     删除（ready / disabled / provisioning）  │
+                                       ▼◀────────────────────┘
+                                 ┌──────────┐  调和完成
+                                 │ deleting │──────────▶ 记录被移除
+                                 └──────────┘
+```
+
+- 只有 `ready` 状态的仓库接受设备同步；其他状态下其设备的请求返回 `401`。
+- **重置数据**：删除并重建数据库，存储账号和设备保持不变。适用于远端数据损坏、需要从某台设备重新上传的场景。
+- **删除**：删除数据库、存储账号（`_users` 文档）、设备与仓库记录。
