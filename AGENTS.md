@@ -38,4 +38,12 @@ obsync：自托管的 Obsidian 同步服务端。Rust 网关把 CouchDB 封装�
 
 ## 常用命令
 
-尚未建立工程骨架，M1 时补充。
+```sh
+cargo build                                   # 构建
+cargo test                                    # 全部测试
+cargo fmt --all --check                       # 格式检查
+cargo clippy --all-targets -- -D warnings     # 静态检查（必须零警告）
+cargo run -p obsync -- serve --config deploy/config.example.toml   # 本地运行
+```
+
+示例配置见 `deploy/config.example.toml`；任何配置项都可以用 `OBSYNC__<SECTION>__<KEY>` 环境变量覆盖。
