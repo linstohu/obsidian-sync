@@ -26,7 +26,7 @@
 ## 3. API 约定
 
 - 前缀 `/api`，请求与响应均为 JSON。
-- 错误格式：`{"error": {"code": "vault_name_taken", "message": "…", "details": {}}}`；`code` 稳定，可供前端做本地化。
+- 错误格式：`{"error": {"code": "vault_name_taken", "message": "…", "details": {}}}`；`code` 稳定，供控制台本地化；`message` 固定为英文，只用于排障与命令行。
 - 列表：游标分页（`?cursor=&limit=`），支持过滤参数。
 - 写操作返回完整的最新对象；涉及调和的写操作返回 `202` 与过程状态。
 - 需要重新验证的操作在验证过期时返回 `403 {"error":{"code":"reauth_required"}}`，前端弹出密码框后重试。

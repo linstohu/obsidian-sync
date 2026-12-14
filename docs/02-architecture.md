@@ -343,6 +343,7 @@ docs/
 | 路由与服务端状态 | TanStack Router、TanStack Query |
 | 组件与样式 | shadcn/ui（Radix）+ Tailwind CSS |
 | 表单 | react-hook-form + zod |
+| 国际化 | 翻译资源按语言分文件（至少 `zh-CN`、`en`），缺失的键在测试中报错 |
 | API 客户端 | openapi-typescript + openapi-fetch（类型由 OpenAPI 生成） |
 | 工具链 | pnpm、Biome、Vitest、Playwright |
 
