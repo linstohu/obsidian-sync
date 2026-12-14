@@ -1,0 +1,82 @@
+//! Gateway-generated responses, in CouchDB's `{"error", "reason"}` format so
+//! that the plugin handles them as it would CouchDB's own.
+
+use axum::{
+    Json,
+    http::{StatusCode, header},
+    response::{IntoResponse, Response},
+};
+use serde_json::json;
+
+/// Realm advertised in `WWW-Authenticate`.
+pub const REALM: &str = "obsync";
+
+fn couch_error(status: StatusCode, error: &str, reason: &str) -> Response {
+    (status, Json(json!({ "error": error, "reason": reason }))).into_response()
+}
+
+/// The single response for every authentication or authorisation failure.
+pub fn unauthorized() -> Response {
+    let mut response = couch_error(
+        StatusCode::UNAUTHORIZED,
+        "unauthorized",
+        "Name or password is incorrect.",
+    );
+    if let Ok(value) = format!("Basic realm=\"{REALM}\"").parse() {
+        response
+            .headers_mut()
+            .insert(header::WWW_AUTHENTICATE, value);
+    }
+    response
+}
+
+pub fn forbidden() -> Response {
+    couch_error(
+        StatusCode::FORBIDDEN,
+        "forbidden",
+        "This operation is not permitted.",
+    )
+}
+
+pub fn bad_request(reason: &str) -> Response {
+    couch_error(StatusCode::BAD_REQUEST, "bad_request", reason)
+}
+
+pub fn too_large() -> Response {
+    couch_error(
+        StatusCode::PAYLOAD_TOO_LARGE,
+        "too_large",
+        "The request entity is too large.",
+    )
+}
+
+/// CouchDB rejected the storage account: the gateway, not the device, is at
+/// fault.
+pub fn bad_gateway() -> Response {
+    couch_error(
+        StatusCode::BAD_GATEWAY,
+        "bad_gateway",
+        "The storage backend rejected the request; the server is repairing it.",
+    )
+}
+
+/// The backend or the control store is unavailable; retry shortly.
+pub fn unavailable(retry_after_secs: u64) -> Response {
+    let mut response = couch_error(
+        StatusCode::SERVICE_UNAVAILABLE,
+        "unavailable",
+        "The service is temporarily unavailable.",
+    );
+    response
+        .headers_mut()
+        .insert(header::RETRY_AFTER, retry_after_secs.into());
+    response
+}
+
+pub fn gateway_timeout() -> Response {
+    couch_error(
+        StatusCode::GATEWAY_TIMEOUT,
+        "timeout",
+        "The storage backend did not respond in time.",
+    )
+}

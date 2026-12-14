@@ -12,9 +12,10 @@ use zeroize::Zeroizing;
 use crate::{
     bootstrap::{self, AdminBootstrap, InitialAdmin, Provenance},
     config::Config,
-    couch::CouchAdmin,
+    couch::{CouchAdmin, forward::Upstream},
     crypto::{PasswordHasher, random},
     observe, plane, reconcile,
+    service::{device_auth::DeviceAuthenticator, sync_activity::SyncActivity},
     store::{MasterKeyCheck, MigrationReport, Store},
 };
 
@@ -223,11 +224,26 @@ async fn serve(args: ConfigArgs) -> anyhow::Result<()> {
     );
     tracing::info!(version, "CouchDB is ready");
 
-    let reconciler = reconcile::Reconciler::new(store.clone(), couch, Arc::new(master_key));
-    let (mut runner, _reconcile_handle) = reconcile::Runner::new(reconciler);
+    let master_key = Arc::new(master_key);
+    let reconciler = reconcile::Reconciler::new(store.clone(), couch, Arc::clone(&master_key));
+    let (mut runner, reconcile_handle) = reconcile::Runner::new(reconciler);
     runner.full_pass().await;
-    let (stop_reconciler, reconciler_stopped) = tokio::sync::watch::channel(false);
-    let reconciler_task = tokio::spawn(runner.run(reconciler_stopped));
+
+    let activity = SyncActivity::new(store.clone());
+    let sync_state = Arc::new(plane::sync::SyncState {
+        store: store.clone(),
+        auth: DeviceAuthenticator::new(store.clone(), master_key)?,
+        upstream: Upstream::new(&config.couchdb.url),
+        activity: Arc::clone(&activity),
+        reconcile: Some(reconcile_handle),
+        trusted_proxies: config.sync.trusted_proxies.clone(),
+        max_request_body: config.sync.max_request_body.as_u64(),
+    });
+
+    // Background tasks stop when `stop` turns true or is dropped.
+    let (stop, stopped) = tokio::sync::watch::channel(false);
+    let reconciler_task = tokio::spawn(runner.run(stopped.clone()));
+    let activity_task = tokio::spawn(activity.run(stopped));
 
     let bound = plane::Bound::bind(&config).await?;
     tracing::info!(
@@ -240,14 +256,16 @@ async fn serve(args: ConfigArgs) -> anyhow::Result<()> {
     );
 
     let served = bound
-        .serve(&config, async move {
+        .serve(&config, sync_state, async move {
             shutdown_signal().await;
-            let _ = stop_reconciler.send(true);
+            let _ = stop.send(true);
         })
         .await;
-    // Dropping the sender on an early error also stops the reconciler.
-    if let Err(error) = reconciler_task.await {
-        tracing::error!(%error, "reconciler task failed");
+    // Dropping the sender on an early error also stops the tasks.
+    for (name, task) in [("reconciler", reconciler_task), ("activity", activity_task)] {
+        if let Err(error) = task.await {
+            tracing::error!(%error, task = name, "background task failed");
+        }
     }
     served?;
     store.close().await;

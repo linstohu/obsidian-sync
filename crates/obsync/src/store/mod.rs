@@ -26,7 +26,7 @@ mod vaults;
 pub use admins::{AdminRow, NewAdmin};
 pub use alerts::{NewAlert, Severity};
 pub use audit::{ActorKind, AuditRecord};
-pub use devices::{DeviceConnectionRow, DeviceSummary, NewDevice};
+pub use devices::{DeviceConnectionRow, DeviceCredentialRow, DeviceSeen, DeviceSummary, NewDevice};
 pub use reconcile::VaultTarget;
 pub use users::{NewUser, UserRow, UserSummary};
 pub use vaults::{NewStorageAccount, NewVault, StorageAccountRow, VaultRow, VaultSummary};

@@ -5,6 +5,7 @@
 //! CouchDB is only reachable on the internal network, so plain HTTP is used.
 
 mod admin;
+pub mod forward;
 mod transport;
 
 pub use admin::{CouchAdmin, Probe, Security, SecurityGroup, UserDoc};

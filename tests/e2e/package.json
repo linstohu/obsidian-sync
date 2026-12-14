@@ -1,0 +1,14 @@
+{
+  "name": "obsync-e2e",
+  "private": true,
+  "description": "End-to-end replication through obsync using the PouchDB modules that Self-hosted LiveSync uses",
+  "scripts": {
+    "test": "./run.sh"
+  },
+  "dependencies": {
+    "pouchdb-adapter-http": "9.0.0",
+    "pouchdb-adapter-memory": "9.0.0",
+    "pouchdb-core": "9.0.0",
+    "pouchdb-replication": "9.0.0"
+  }
+}

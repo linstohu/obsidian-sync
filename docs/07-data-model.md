@@ -5,7 +5,8 @@
 | 数据 | 位置 | 生命周期 |
 |---|---|---|
 | 用户、仓库、存储账号、设备、管理员、会话、告警、审计 | 控制存储（SQLite，WAL） | 持久 |
-| 认证缓存、失败预算、锁定、限流、熔断、在线状态 | 进程内存 | 重启后清空 |
+| 失败预算、锁定、限流、熔断 | 进程内存 | 重启后清空 |
+| 在线状态、聚合审计的待写入部分 | 进程内存，每 30 秒批量写入控制存储 | 正常退出时写入 |
 | 笔记数据 | CouchDB | 持久 |
 
 ID 使用 UUIDv7 文本；时间使用 UTC 毫秒时间戳。所有表都是 SQLite `STRICT` 表，列类型被严格检查；外键约束在每个连接上开启。迁移记录保存在 sqlx 的 `_sqlx_migrations` 表中，实际 DDL 以 `crates/obsync/migrations/` 为准。
@@ -156,7 +157,7 @@ CREATE INDEX audit_target ON audit_events(target_kind, target_id, ts);
 
 ## 4. 审计动作
 
-`auth.admin.login`、`auth.admin.login_failed`、`auth.admin.logout`、`auth.admin.password_changed`、`auth.admin.password_reset`（命令行重置）、`auth.device.failed`（按 login + IP 每分钟聚合）、`lockout.set`、`lockout.cleared`、`admin.created`、`admin.deleted`、`user.*`、`vault.created`、`vault.state_changed`、`vault.compacted`、`vault.reset`、`vault.deleted`、`storage_account.rotated`、`device.created`、`device.updated`、`device.token_rotated`、`device.deleted`、`device.first_seen`、`sync.forbidden`（按设备 + 路由类别每分钟聚合）、`system.started`、`system.config_warning`。
+`auth.admin.login`、`auth.admin.login_failed`、`auth.admin.logout`、`auth.admin.password_changed`、`auth.admin.password_reset`（命令行重置）、`auth.device.failed`（按 login + IP + 原因每 30 秒聚合；login 只在格式合法时记录）、`lockout.set`、`lockout.cleared`、`admin.created`、`admin.deleted`、`user.*`、`vault.created`、`vault.state_changed`、`vault.compacted`、`vault.reset`、`vault.deleted`、`storage_account.rotated`、`device.created`、`device.updated`、`device.token_rotated`、`device.deleted`、`device.first_seen`、`sync.forbidden`（按设备 + 路由类别每 30 秒聚合）、`system.started`、`system.config_warning`。
 
 ## 5. 约束
 

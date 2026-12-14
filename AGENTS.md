@@ -49,6 +49,8 @@ cargo test                                    # 全部测试
 docker run -d --name obsync-couch-dev -p 127.0.0.1:15984:5984 \
   -e COUCHDB_USER=admin -e COUCHDB_PASSWORD=devpass couchdb:3.5
 OBSYNC_TEST_COUCHDB_URL=http://admin:devpass@127.0.0.1:15984 cargo test
+# 经 obsync 的 PouchDB 端到端复制（需要 Node；会占用 127.0.0.1:18080/18081）：
+OBSYNC_TEST_COUCHDB_URL=http://admin:devpass@127.0.0.1:15984 tests/e2e/run.sh
 cargo fmt --all --check                       # 格式检查
 cargo clippy --all-targets -- -D warnings     # 静态检查（必须零警告）
 cargo run -p obsync -- serve --config deploy/config.example.toml   # 本地运行

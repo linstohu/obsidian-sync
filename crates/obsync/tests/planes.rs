@@ -6,13 +6,20 @@
     reason = "test helpers fail loudly by design"
 )]
 
-use std::{net::SocketAddr, time::Duration};
+use std::{net::SocketAddr, sync::Arc, time::Duration};
 
 use figment::{
     Figment,
     providers::{Format as _, Toml},
 };
-use obsync::{config::Config, plane::Bound};
+use obsync::{
+    config::Config,
+    couch::forward::Upstream,
+    crypto::MasterKey,
+    plane::{Bound, sync::SyncState},
+    service::{device_auth::DeviceAuthenticator, sync_activity::SyncActivity},
+    store::Store,
+};
 use tokio::{
     io::{AsyncReadExt as _, AsyncWriteExt as _},
     net::TcpStream,
@@ -54,6 +61,7 @@ fn get(path: &str) -> String {
 }
 
 struct Running {
+    _dir: tempfile::TempDir,
     sync: SocketAddr,
     admin: SocketAddr,
     stop: oneshot::Sender<()>,
@@ -65,15 +73,28 @@ async fn start() -> Running {
     let bound = Bound::bind(&config).await.expect("bind");
     let sync = bound.sync_addr().unwrap();
     let admin = bound.admin_addr().unwrap();
+    let dir = tempfile::tempdir().unwrap();
+    let store = Store::open(&dir.path().join("obsync.db")).await.unwrap().0;
+    let state = Arc::new(SyncState {
+        store: store.clone(),
+        auth: DeviceAuthenticator::new(store.clone(), Arc::new(MasterKey::generate().0)).unwrap(),
+        // Nothing is forwarded in these tests.
+        upstream: Upstream::new(&config.couchdb.url),
+        activity: SyncActivity::new(store),
+        reconcile: None,
+        trusted_proxies: Vec::new(),
+        max_request_body: config.sync.max_request_body.as_u64(),
+    });
     let (stop, stopped) = oneshot::channel::<()>();
     let task = tokio::spawn(async move {
         bound
-            .serve(&config, async {
+            .serve(&config, state, async {
                 let _ = stopped.await;
             })
             .await
     });
     Running {
+        _dir: dir,
         sync,
         admin,
         stop,

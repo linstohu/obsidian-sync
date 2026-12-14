@@ -1,41 +1,390 @@
 //! Sync plane: serves Self-hosted LiveSync. See `docs/04-sync-plane.md`.
 //!
-//! Device authentication is not implemented yet, so every request is
-//! rejected with the uniform 401 response — default deny from day one.
+//! Pipeline: CORS → client IP → device authentication → authorisation →
+//! database binding and request-scope policy → body limits → streaming
+//! forward with the vault's storage account.
+
+mod cors;
+mod respond;
+
+pub use respond::{REALM, unauthorized};
+
+use std::{net::SocketAddr, sync::Arc, time::Duration};
 
 use axum::{
-    Json, Router,
-    http::{StatusCode, header},
+    Router,
+    body::Body,
+    extract::{ConnectInfo, Request, State},
+    http::{HeaderMap, StatusCode, header},
     middleware,
-    response::{IntoResponse, Response},
+    response::Response,
 };
-use serde_json::json;
+use base64::{Engine as _, engine::general_purpose::STANDARD};
+use http_body_util::{BodyExt as _, Full, LengthLimitError, Limited};
+use ipnet::IpNet;
+use zeroize::Zeroizing;
 
-use crate::{config::Config, observe, plane::Plane};
+use crate::{
+    config::Config,
+    couch::forward::{self, BoxError, Forward, ForwardError, IdleTimeout, Upstream},
+    observe::{self, http::RequestId},
+    plane::{Plane, net},
+    policy::{
+        bulk_docs::{self, BulkDocsDenial},
+        route::{self, Denial, Feed, Route},
+    },
+    reconcile,
+    service::{
+        device_auth::{AuthFailure, AuthenticatedDevice, DeviceAuthenticator},
+        sync_activity::SyncActivity,
+    },
+    store::{NewAlert, Severity, Store},
+};
 
-/// Realm advertised in `WWW-Authenticate`.
-pub const REALM: &str = "obsync";
+/// Waiting for response headers or the next body chunk of ordinary requests.
+const DEFAULT_WAIT: Duration = Duration::from_secs(60);
+/// Slack added to a `_changes` feed's own timeout or heartbeat.
+const CHANGES_SLACK: Duration = Duration::from_secs(10);
+/// `Retry-After` when CouchDB or the control store is unavailable.
+const RETRY_AFTER_SECS: u64 = 5;
+
+/// Everything the sync plane needs at runtime.
+#[derive(Debug)]
+pub struct SyncState {
+    pub store: Store,
+    pub auth: DeviceAuthenticator,
+    pub upstream: Upstream,
+    pub activity: Arc<SyncActivity>,
+    pub reconcile: Option<reconcile::Handle>,
+    pub trusted_proxies: Vec<IpNet>,
+    pub max_request_body: u64,
+}
 
 /// Builds the sync-plane router.
-pub fn router(_config: &Config) -> Router {
+pub fn router(config: &Config, state: Arc<SyncState>) -> Router {
+    let cors = Arc::new(cors::Cors::new(
+        &config.sync.cors_origins,
+        &config.sync.cors_extra_headers,
+    ));
     Router::new()
-        .fallback(unauthorized)
+        .fallback(handle)
+        .with_state(state)
+        .layer(middleware::from_fn_with_state(cors, cors::layer))
         .layer(middleware::from_fn_with_state(
             Plane::Sync,
             observe::http::track,
         ))
 }
 
-/// The single response used for every authentication or authorisation
-/// failure, in CouchDB's error format.
-pub async fn unauthorized() -> Response {
-    (
-        StatusCode::UNAUTHORIZED,
-        [(header::WWW_AUTHENTICATE, format!("Basic realm=\"{REALM}\""))],
-        Json(json!({
-            "error": "unauthorized",
-            "reason": "Name or password is incorrect.",
-        })),
+async fn handle(
+    State(state): State<Arc<SyncState>>,
+    ConnectInfo(peer): ConnectInfo<SocketAddr>,
+    request: Request,
+) -> Response {
+    let ip = net::client_ip(peer.ip(), request.headers(), &state.trusted_proxies);
+    let span = tracing::Span::current();
+
+    // Authentication and authorisation: one indistinguishable 401.
+    let (login, token) = match basic_credentials(request.headers()) {
+        Ok(credentials) => credentials,
+        Err(failure) => {
+            state.activity.auth_failed(None, ip, failure);
+            return respond::unauthorized();
+        }
+    };
+    let device = match state.auth.authenticate(&login, &token).await {
+        Ok(Ok(device)) => device,
+        Ok(Err(failure)) => {
+            tracing::debug!(
+                login,
+                reason = failure.as_str(),
+                "device authentication failed"
+            );
+            state.activity.auth_failed(Some(&login), ip, failure);
+            return respond::unauthorized();
+        }
+        Err(error) => {
+            tracing::error!(%error, "device authentication unavailable");
+            return respond::unavailable(RETRY_AFTER_SECS);
+        }
+    };
+    drop(token);
+    span.record("device_id", device.device_id.as_str());
+    let user_agent = request
+        .headers()
+        .get(header::USER_AGENT)
+        .and_then(|ua| ua.to_str().ok());
+    state
+        .activity
+        .seen(&device.device_id, device.first_seen, ip, user_agent);
+
+    // Database binding and request scope.
+    let allowed = match route::check(
+        request.method().as_str(),
+        request.uri().path(),
+        request.uri().query(),
+        &device.couch_db,
+        device.access,
+    ) {
+        Ok(allowed) => allowed,
+        Err(denial) => {
+            span.record("route", denial.category());
+            return match denial {
+                Denial::Forbidden(category) => {
+                    state.activity.forbidden(&device.device_id, category);
+                    respond::forbidden()
+                }
+                Denial::BadRequest(reason) => respond::bad_request(reason),
+            };
+        }
+    };
+    span.record("route", allowed.route.category());
+
+    forward(
+        &state,
+        &device,
+        allowed.route,
+        allowed.inspect_bulk_docs,
+        request,
     )
-        .into_response()
+    .await
+}
+
+/// Extracts `login:token` from `Authorization: Basic ...`.
+fn basic_credentials(headers: &HeaderMap) -> Result<(String, Zeroizing<String>), AuthFailure> {
+    let value = headers
+        .get(header::AUTHORIZATION)
+        .ok_or(AuthFailure::MissingCredentials)?;
+    let value = value
+        .to_str()
+        .map_err(|_| AuthFailure::MalformedCredentials)?;
+    let (scheme, encoded) = value
+        .split_once(' ')
+        .ok_or(AuthFailure::MalformedCredentials)?;
+    if !scheme.eq_ignore_ascii_case("basic") {
+        return Err(AuthFailure::MalformedCredentials);
+    }
+    let decoded = Zeroizing::new(
+        STANDARD
+            .decode(encoded.trim())
+            .map_err(|_| AuthFailure::MalformedCredentials)?,
+    );
+    let text = std::str::from_utf8(&decoded).map_err(|_| AuthFailure::MalformedCredentials)?;
+    let (login, token) = text
+        .split_once(':')
+        .ok_or(AuthFailure::MalformedCredentials)?;
+    Ok((login.to_owned(), Zeroizing::new(token.to_owned())))
+}
+
+/// Header and idle timeouts for a route.
+fn waits(route: Route) -> Duration {
+    match route {
+        Route::Changes(feed) if feed.feed != Feed::Normal => {
+            let own = feed
+                .timeout_ms
+                .into_iter()
+                .chain(feed.heartbeat_ms)
+                .max()
+                .map_or(DEFAULT_WAIT, Duration::from_millis);
+            own.max(DEFAULT_WAIT) + CHANGES_SLACK
+        }
+        _ => DEFAULT_WAIT,
+    }
+}
+
+async fn forward(
+    state: &SyncState,
+    device: &AuthenticatedDevice,
+    route: Route,
+    inspect_bulk_docs: bool,
+    request: Request,
+) -> Response {
+    let limit = state.max_request_body;
+    let declared = request
+        .headers()
+        .get(header::CONTENT_LENGTH)
+        .and_then(|value| value.to_str().ok())
+        .and_then(|value| value.parse::<u64>().ok());
+    if declared.is_some_and(|length| length > limit) {
+        return respond::too_large();
+    }
+
+    let request_id = request
+        .extensions()
+        .get::<RequestId>()
+        .map(|id| id.0.to_string())
+        .unwrap_or_default();
+    let (parts, body) = request.into_parts();
+    let path_and_query = parts
+        .uri
+        .path_and_query()
+        .map_or("/", |pq| pq.as_str())
+        .to_owned();
+    let limit_usize = usize::try_from(limit).unwrap_or(usize::MAX);
+
+    let body: forward::ForwardBody = if inspect_bulk_docs {
+        let bytes = match Limited::new(body, limit_usize).collect().await {
+            Ok(collected) => collected.to_bytes(),
+            Err(error) if error.is::<LengthLimitError>() => return respond::too_large(),
+            Err(_) => return respond::bad_request("Failed to read the request body."),
+        };
+        match bulk_docs::check(&bytes) {
+            Ok(()) => {}
+            Err(BulkDocsDenial::DesignDocument) => {
+                state.activity.forbidden(&device.device_id, "design");
+                return respond::forbidden();
+            }
+            Err(BulkDocsDenial::Malformed) => {
+                return respond::bad_request(
+                    "Request body must be a JSON object with a docs array.",
+                );
+            }
+        }
+        Full::new(bytes)
+            .map_err(|never| match never {})
+            .boxed_unsync()
+    } else {
+        Limited::new(body, limit_usize).boxed_unsync()
+    };
+
+    let wait = waits(route);
+    let result = state
+        .upstream
+        .send(Forward {
+            method: parts.method,
+            path_and_query: &path_and_query,
+            headers: parts.headers,
+            body,
+            username: &device.storage_username,
+            password: &device.storage_password,
+            request_id: &request_id,
+            header_timeout: wait,
+        })
+        .await;
+
+    let upstream = match result {
+        Ok(response) => response,
+        Err(ForwardError::BodyTooLarge) => return respond::too_large(),
+        Err(ForwardError::HeaderTimeout) => {
+            tracing::warn!(route = route.category(), "CouchDB response timed out");
+            return respond::gateway_timeout();
+        }
+        Err(ForwardError::Connect(error)) => {
+            tracing::error!(%error, "CouchDB is unreachable");
+            return respond::unavailable(RETRY_AFTER_SECS);
+        }
+        Err(ForwardError::Other(error)) => {
+            tracing::warn!(%error, "forwarding failed");
+            return respond::bad_gateway();
+        }
+    };
+
+    if matches!(
+        upstream.status(),
+        StatusCode::UNAUTHORIZED | StatusCode::FORBIDDEN
+    ) {
+        upstream_rejected(state, device, upstream.status()).await;
+        return respond::bad_gateway();
+    }
+
+    let (mut parts, body) = upstream.into_parts();
+    forward::sanitize_response_headers(&mut parts.headers);
+    let body = IdleTimeout::new(body, wait).map_err(|error: BoxError| error);
+    Response::from_parts(parts, Body::new(body))
+}
+
+/// The storage account was rejected although the device is valid: CouchDB
+/// drifted from the desired state. Repair now and alert.
+async fn upstream_rejected(state: &SyncState, device: &AuthenticatedDevice, status: StatusCode) {
+    tracing::error!(
+        vault_id = device.vault_id,
+        status = status.as_u16(),
+        "CouchDB rejected the storage account; triggering reconciliation",
+    );
+    if let Some(handle) = &state.reconcile {
+        handle.trigger(&device.vault_id);
+    }
+    let key = format!("upstream_auth_rejected:{}", device.vault_id);
+    let message = format!(
+        "CouchDB answered {} to a storage account request",
+        status.as_u16()
+    );
+    let alert = NewAlert {
+        kind: "upstream_auth_rejected",
+        severity: Severity::Critical,
+        target: Some(("vault", &device.vault_id)),
+        dedupe_key: &key,
+        message: &message,
+    };
+    if let Err(error) = state.store.raise_alert(&alert).await {
+        tracing::error!(%error, "failed to raise alert");
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use axum::http::HeaderValue;
+
+    use super::*;
+    use crate::policy::route::ChangesFeed;
+
+    fn headers(authorization: &str) -> HeaderMap {
+        let mut headers = HeaderMap::new();
+        headers.insert(
+            header::AUTHORIZATION,
+            HeaderValue::from_str(authorization).unwrap(),
+        );
+        headers
+    }
+
+    #[test]
+    fn basic_credentials_are_parsed() {
+        // alice-mac:obs_token
+        let (login, token) =
+            basic_credentials(&headers("Basic YWxpY2UtbWFjOm9ic190b2tlbg==")).unwrap();
+        assert_eq!(login, "alice-mac");
+        assert_eq!(token.as_str(), "obs_token");
+        let (_, token) = basic_credentials(&headers("basic YWxpY2UtbWFjOm9ic190b2tlbg==")).unwrap();
+        assert_eq!(token.as_str(), "obs_token");
+    }
+
+    #[test]
+    fn bad_credentials_are_classified() {
+        assert_eq!(
+            basic_credentials(&HeaderMap::new()).unwrap_err(),
+            AuthFailure::MissingCredentials
+        );
+        for value in ["Bearer abc", "Basic !!!", "Basic YWxpY2U=", "Basic"] {
+            assert_eq!(
+                basic_credentials(&headers(value)).unwrap_err(),
+                AuthFailure::MalformedCredentials,
+                "{value}"
+            );
+        }
+    }
+
+    #[test]
+    fn changes_feeds_get_longer_waits() {
+        let feed = |feed, timeout_ms, heartbeat_ms| {
+            Route::Changes(ChangesFeed {
+                feed,
+                timeout_ms,
+                heartbeat_ms,
+            })
+        };
+        assert_eq!(waits(Route::Doc), DEFAULT_WAIT);
+        assert_eq!(waits(feed(Feed::Normal, Some(60_000), None)), DEFAULT_WAIT);
+        assert_eq!(
+            waits(feed(Feed::Longpoll, None, None)),
+            Duration::from_secs(70)
+        );
+        assert_eq!(
+            waits(feed(Feed::Longpoll, Some(30_000), Some(10_000))),
+            Duration::from_secs(70)
+        );
+        assert_eq!(
+            waits(feed(Feed::Continuous, None, Some(60_000))),
+            Duration::from_secs(70)
+        );
+    }
 }

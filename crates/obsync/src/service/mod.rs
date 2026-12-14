@@ -3,7 +3,9 @@
 //! See `docs/02-architecture.md` §5.
 
 pub mod admins;
+pub mod device_auth;
 pub mod devices;
+pub mod sync_activity;
 pub mod users;
 pub mod vaults;
 

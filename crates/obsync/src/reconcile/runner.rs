@@ -183,8 +183,13 @@ impl Runner {
     async fn succeeded(&mut self, vault_id: &str, outcome: Outcome) {
         self.backoff.remove(vault_id);
         let store = &self.reconciler.store;
-        if let Err(error) = store.resolve_alert(&failure_alert_key(vault_id)).await {
-            tracing::error!(%error, "failed to resolve alert");
+        for key in [
+            failure_alert_key(vault_id),
+            format!("upstream_auth_rejected:{vault_id}"),
+        ] {
+            if let Err(error) = store.resolve_alert(&key).await {
+                tracing::error!(%error, "failed to resolve alert");
+            }
         }
         match outcome {
             Outcome::Gone => {}

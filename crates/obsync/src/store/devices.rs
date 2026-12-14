@@ -131,3 +131,98 @@ impl Store {
         .await?)
     }
 }
+
+/// Everything needed to authenticate a device and forward its requests.
+#[derive(Debug, Clone, sqlx::FromRow)]
+pub struct DeviceCredentialRow {
+    pub device_id: String,
+    pub token_sha256: Vec<u8>,
+    pub access: String,
+    pub device_status: String,
+    pub first_seen_at: Option<i64>,
+    pub vault_id: String,
+    pub couch_db: String,
+    pub vault_state: String,
+    pub user_status: String,
+    pub storage_account_id: String,
+    pub storage_username: String,
+    pub storage_password_enc: Vec<u8>,
+}
+
+/// Latest activity of a device, written in batches.
+#[derive(Debug, Clone)]
+pub struct DeviceSeen {
+    pub device_id: String,
+    pub at: i64,
+    pub ip: String,
+    pub user_agent: Option<String>,
+}
+
+impl Store {
+    pub async fn device_credentials(
+        &self,
+        login: &str,
+    ) -> Result<Option<DeviceCredentialRow>, StoreError> {
+        Ok(sqlx::query_as(
+            "SELECT d.id AS device_id, d.token_sha256, d.access, d.status AS device_status, \
+                    d.first_seen_at, v.id AS vault_id, v.couch_db, v.state AS vault_state, \
+                    u.status AS user_status, s.id AS storage_account_id, \
+                    s.username AS storage_username, s.password_enc AS storage_password_enc \
+             FROM devices d \
+             JOIN vaults v ON v.id = d.vault_id \
+             JOIN users u ON u.id = v.user_id \
+             JOIN storage_accounts s ON s.id = d.storage_account_id \
+             WHERE d.login = ?",
+        )
+        .bind(login)
+        .fetch_optional(self.pool())
+        .await?)
+    }
+
+    /// Records the first successful authentication of a device. Returns
+    /// `false` when it had already been recorded.
+    pub async fn mark_device_first_seen(
+        &self,
+        seen: &DeviceSeen,
+        audit_record: &AuditRecord<'_>,
+    ) -> Result<bool, StoreError> {
+        let mut tx = self.pool().begin().await?;
+        let updated = sqlx::query(
+            "UPDATE devices SET first_seen_at = ?, last_seen_at = ?, last_ip = ?, \
+             last_user_agent = ? WHERE id = ? AND first_seen_at IS NULL",
+        )
+        .bind(seen.at)
+        .bind(seen.at)
+        .bind(&seen.ip)
+        .bind(&seen.user_agent)
+        .bind(&seen.device_id)
+        .execute(&mut *tx)
+        .await?
+        .rows_affected()
+            == 1;
+        if updated {
+            audit::append(&mut tx, audit_record).await?;
+        }
+        tx.commit().await?;
+        Ok(updated)
+    }
+
+    /// Writes the latest activity of several devices.
+    pub async fn record_devices_seen(&self, batch: &[DeviceSeen]) -> Result<(), StoreError> {
+        let mut tx = self.pool().begin().await?;
+        for seen in batch {
+            sqlx::query(
+                "UPDATE devices SET last_seen_at = MAX(COALESCE(last_seen_at, 0), ?), \
+                 last_ip = ?, last_user_agent = ? WHERE id = ?",
+            )
+            .bind(seen.at)
+            .bind(&seen.ip)
+            .bind(&seen.user_agent)
+            .bind(&seen.device_id)
+            .execute(&mut *tx)
+            .await?;
+        }
+        tx.commit().await?;
+        Ok(())
+    }
+}

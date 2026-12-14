@@ -10,7 +10,7 @@
 - 应用服务层与命令行：管理员（创建、重置密码、列出）、用户、仓库、设备（创建、轮换 token、列出）；设备 token 生成与 SHA-256 摘要
 - 调和器：数据库、存储账号、`_security`、节点配置
 - 同步面：设备认证、授权、数据库绑定、请求范围策略、请求头处理、流式转发、CORS
-- 集成测试：testcontainers 启动 CouchDB，用 PouchDB 复制协议完成完整同步
+- 集成测试：针对真实 CouchDB 的调和器测试；`tests/e2e` 用 LiveSync 所用的 PouchDB 模块经 obsync 完成完整复制（推送、只读拉取、附件、检查点、`_selector` 过滤、长轮询、拒绝路径）
 - **验收**：LiveSync 桌面端与移动端经 obsync 正常同步；CouchDB 没有映射任何端口
 
 ### M2 · 管理面
@@ -44,8 +44,8 @@
 
 | 事项 | 影响 | 里程碑 |
 |---|---|---|
-| LiveSync 实际调用的端点与查询参数全集 | 校准请求范围白名单 | M1 |
-| LiveSync 是否访问 `/`、`/_session`、`/_node/_local/_config`，以及被拒绝时的表现 | 决定直接拒绝还是返回最小兼容响应 | M1 |
+| LiveSync 实际调用的端点与查询参数全集 | 校准请求范围白名单。已按 LiveSync 源码与 PouchDB 9 端到端测试校准（见 [04 §4.5](04-sync-plane.md)），待真实插件验收 | M1 |
+| LiveSync 是否访问 `/`、`/_session`、`/_node/_local/_config`，以及被拒绝时的表现 | 源码显示只有可选的配置检查面板访问 `/_node/_local/_config`，决定直接拒绝；待真实插件确认界面表现 | M1 |
 | LiveSync 对 `401`、`429`、`502`、`503` 与 `Retry-After` 的处理 | 失败预算与熔断的实际体验 | M1 / M4 |
 | LiveSync Setup URI 的编码格式 | 二维码能否直接导入配置；否则只编码连接信息文本 | M3 |
 | `_bulk_docs` 流式检查 `_id` 的性能 | 是否需要调整检查方式 | M1 |

@@ -66,6 +66,14 @@ impl<'a> AuditRecord<'a> {
     }
 }
 
+impl super::Store {
+    /// Appends a standalone audit event (not tied to another change).
+    pub async fn append_audit(&self, record: &AuditRecord<'_>) -> Result<(), StoreError> {
+        let mut conn = self.pool().acquire().await?;
+        append(&mut conn, record).await
+    }
+}
+
 /// Appends `record` using `conn`, so callers can include it in the same
 /// transaction as the change it describes.
 pub(super) async fn append(

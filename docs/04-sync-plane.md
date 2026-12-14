@@ -59,7 +59,7 @@
 
 ### 4.3 其他一律拒绝
 
-包括但不限于：`/`、`/_session`、`/_all_dbs`、`/_dbs_info`、`/_node/*`、`/_config`、`/_users`、`/_replicator`、`/_replicate`、`/_active_tasks`、`/_scheduler/*`、`/_uuids`、`PUT /{db}`、`DELETE /{db}`、`/{db}/_security`、`/{db}/_purge`、`/{db}/_compact`、`/{db}/_view_cleanup`、`/{db}/_design/*`、`/{db}/_find`、`/{db}/_index`、`/{db}/_explain`，以及其他任何以 `_` 开头的段。
+包括但不限于：`/`、`/_session`、`/_utils`（Fauxton）、`/_up`、`/_all_dbs`、`/_dbs_info`、`/_node/*`、`/_config`、`/_users`、`/_replicator`、`/_replicate`、`/_active_tasks`、`/_scheduler/*`、`/_uuids`、`PUT /{db}`、`DELETE /{db}`、`/{db}/_security`、`/{db}/_purge`、`/{db}/_compact`、`/{db}/_view_cleanup`、`/{db}/_design/*`、`/{db}/_find`、`/{db}/_index`、`/{db}/_explain`，以及其他任何以 `_` 开头的段。
 
 ```
 403 {"error":"forbidden","reason":"This operation is not permitted."}
@@ -69,25 +69,35 @@
 
 ### 4.4 参数与 body 约束
 
-- 每条白名单路由有允许的查询参数集合，出现未知参数返回 `400`。
-- `_changes`：`feed` 只能是 `normal`、`longpoll`、`continuous`；`timeout` 与 `heartbeat` 最大 60 秒；`limit` 有上限。
+- 每条白名单路由有允许的查询参数集合，出现未知参数返回 `400`。集合按 PouchDB 9 HTTP 适配器实际发送的参数整理，以 `crates/obsync/src/policy/route.rs` 为准。
+- `_changes`：`feed` 只能是 `normal`、`longpoll`、`continuous`；`timeout` 与 `heartbeat` 以毫秒为单位（CouchDB 的约定），最大 60000，`heartbeat=true` 视为 60000；`limit` 最大 100000；`filter` 只能是 `_doc_ids` 或 `_selector`（GET 与 POST 相同），不接受 `view`。
 - body 大小上限 `sync.max_request_body`（默认 64 MiB）：先检查 `Content-Length`，转发过程中继续计数，超限立即中断并返回 `413`。
-- `_bulk_docs`：在大小上限内，用流式 JSON 解析检查每个文档的 `_id`，检查通过后再转发。其他请求的 body 不缓冲。
+- `_bulk_docs`：在大小上限内读取 body，只解析每个文档的 `_id`（其余字段跳过、不构造），检查通过后再转发。同一对象中出现重复的 `_id` 键时拒绝（`400`），避免网关与 CouchDB 对 `_id` 的理解不一致。其他请求的 body 不缓冲。
 
 > 白名单依据 PouchDB 复制协议与 LiveSync 的行为整理，实现时以真实插件流量校验（见 [09](09-roadmap.md)）。
+
+### 4.5 与 LiveSync 的兼容性
+
+依据 LiveSync 及其公共库（livesync-commonlib 0.10）的源码与 PouchDB 9 端到端测试：
+
+- 同步所需的请求全部在白名单内：连接测试为 `GET /{db}`；复制使用 `_changes`（含 `_selector` 过滤的 POST）、`_bulk_get`、`_revs_diff`、`_bulk_docs`、`_all_docs`；检查点与里程碑文档写在 `_local/*`。
+- 以下两个功能会被拒绝，不影响同步：
+  - 设置向导中可选的"检查 CouchDB 配置"面板读取 `/_node/_local/_config`（需要 CouchDB 管理员）。服务端配置由调和器负责，面板中显示失败即可。
+  - 维护功能"清理未使用的 chunk"会创建 `_design/chunks` 视图并调用 `_purge`。`_purge` 不可逆且影响所有设备，不对设备开放；空间回收由管理面的压缩功能负责。
 
 ## 5. 转发
 
 ### 5.1 请求
 
-- **移除**：`Authorization`、`Cookie`、`Proxy-Authorization`、所有 `X-Auth-CouchDB-*`、`X-Forwarded-*`、`Forwarded`，以及 hop-by-hop 头。
-- **注入**：`Authorization: Basic base64(存储账号:密码)`；`X-Request-Id`。
-- 存储账号密码在内存中缓存解密结果，账号轮换时失效。
+- **移除**：`Authorization`、`Cookie`、`Proxy-Authorization`、所有 `X-Auth-CouchDB-*`、`X-Forwarded-*`、`Forwarded`、`X-Real-IP`、`Host`、客户端的 `X-Request-Id`，以及 hop-by-hop 头（含 `Connection` 中列出的头）。
+- **注入**：`Authorization: Basic base64(存储账号:密码)`；`X-Request-Id`（网关生成）。
+- 存储账号密码在每个请求认证时解密（XChaCha20-Poly1305，微秒级），不在内存中缓存明文。
 
 ### 5.2 响应
 
 - **移除**：`Set-Cookie`、hop-by-hop 头。
 - 状态码、其余响应头、body 原样透传，不重新压缩。
+- 无法连接 CouchDB：`503` + `Retry-After: 5`；等待响应头超时：`504`；其他转发错误：`502`。
 - 上游返回 `401` 或 `403`：说明存储账号或 `_security` 与期望状态不一致。网关向设备返回 `502`，立即触发该仓库的调和，并产生告警。这类错误**不计入**设备的失败预算，也**不计入**熔断。
 
 ### 5.3 流式与超时
@@ -99,8 +109,8 @@
 | 阶段 | 普通请求 | `_changes`（longpoll / continuous） |
 |---|---|---|
 | 建立上游连接 | 5 秒 | 5 秒 |
-| 等待响应头 | 60 秒 | `timeout` + 10 秒 |
-| body 空闲间隔 | 60 秒 | `max(heartbeat, timeout)` + 10 秒 |
+| 等待响应头 | 60 秒 | `max(timeout, heartbeat, 60 秒)` + 10 秒 |
+| body 空闲间隔 | 60 秒 | 同上 |
 | 总时长 | 不限 | 不限 |
 
 ## 6. 认证失败预算

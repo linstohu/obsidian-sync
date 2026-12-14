@@ -6,7 +6,7 @@ pub mod admin;
 pub mod net;
 pub mod sync;
 
-use std::{fmt, future::Future, io, net::SocketAddr};
+use std::{fmt, future::Future, io, net::SocketAddr, sync::Arc};
 
 use anyhow::Context as _;
 use tokio::{net::TcpListener, sync::watch};
@@ -61,13 +61,14 @@ impl Bound {
     pub async fn serve(
         self,
         config: &Config,
+        sync_state: Arc<sync::SyncState>,
         shutdown: impl Future<Output = ()> + Send + 'static,
     ) -> anyhow::Result<()> {
         let (stop, stopped) = watch::channel(());
 
         let sync = axum::serve(
             self.sync,
-            sync::router(config).into_make_service_with_connect_info::<SocketAddr>(),
+            sync::router(config, sync_state).into_make_service_with_connect_info::<SocketAddr>(),
         )
         .with_graceful_shutdown(wait(stopped.clone()));
         let admin = axum::serve(

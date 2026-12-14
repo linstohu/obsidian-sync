@@ -38,6 +38,8 @@ pub async fn track(State(plane): State<Plane>, mut request: Request, next: Next)
         plane = %plane,
         request_id = %id,
         method = %request.method(),
+        route = tracing::field::Empty,
+        device_id = tracing::field::Empty,
     );
     let started = Instant::now();
     let mut response = next.run(request).instrument(span.clone()).await;
