@@ -30,7 +30,7 @@ obsync：自托管的 Obsidian 同步服务端。Rust 网关把 CouchDB 封装�
 ## 约定
 
 - Rust：`cargo fmt`、`cargo clippy --all-targets -- -D warnings` 必须通过；库代码错误用 `thiserror`，入口用 `anyhow`。
-- 依赖方向：`plane → domain / policy → store / couch`；`policy` 与 `domain` 不依赖 HTTP 与 IO。
+- 依赖方向：`plane / cli → service → domain / policy`，`service → store / couch`；`policy` 与 `domain` 不依赖 HTTP 与 IO。
 - 部署平台相关的信息只能来自 `config`，不得在业务模块中判断部署环境。
 - 前端：TypeScript strict；API 类型由 obsync 生成的 OpenAPI 生成，不手写。
 - 文档与界面文案使用中文；代码标识符与提交信息使用英文。

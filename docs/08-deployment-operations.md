@@ -210,13 +210,25 @@ format            = "json"
 |---|---|
 | `obsync serve` | 运行服务（容器默认命令） |
 | `obsync init` | 交互式生成 `config.toml` 与 `compose.yaml` |
-| `obsync admin create` | 创建管理员 |
+| `obsync admin create <用户名>` | 创建管理员 |
 | `obsync admin reset-password <用户名>` | 重置密码并使其会话失效 |
 | `obsync admin list` | 列出管理员 |
+| `obsync user create <名称> [--display-name]` · `user list` | 创建 / 列出用户 |
+| `obsync vault create <名称> [--user]` · `vault list` | 创建 / 列出仓库（只写期望状态，由调和器创建数据库） |
+| `obsync device create <设备名> --vault <仓库> [--user] [--platform] [--read-only] [--login]` | 添加设备，显示一次连接信息 |
+| `obsync device rotate-token <login>` · `device list` | 轮换 token（旧 token 立即失效）/ 列出设备 |
 | `obsync doctor` | 检查配置、机密、控制存储、CouchDB 连接与配置、CouchDB 是否从外部可达、监听地址 |
 | `obsync backup <输出路径>` | 生成控制存储一致性快照并打包清单 |
 | `obsync migrate` | 只执行迁移（`serve` 启动时也会自动执行） |
 | `obsync version` | 版本与构建信息 |
+
+在容器中执行：`docker compose exec obsync obsync <命令>`。说明：
+
+- 命令行与管理 API 调用同一套服务，写入同样的审计事件，操作者记为 `cli`。
+- 密码**不接受命令行参数**（会出现在 `ps` 与 shell 历史中）：加 `--password-stdin` 从标准输入读取第一行，否则自动生成并显示一次，且首次登录必须修改。
+- 只有一个用户时 `--user` 可以省略。
+- 需要主密钥的命令（如创建仓库）只校验、不生成主密钥：安装必须先完整启动过一次 `serve`。
+- `user`、`vault`、`device` 命令在控制台完成前用于日常管理，之后保留用于脚本与排障。
 
 ## 5. CouchDB 要求
 

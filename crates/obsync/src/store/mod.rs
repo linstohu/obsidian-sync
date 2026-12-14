@@ -17,9 +17,15 @@ use crate::crypto::{MasterKey, MasterKeyError};
 
 mod admins;
 mod audit;
+mod devices;
+mod users;
+mod vaults;
 
-pub use admins::NewAdmin;
+pub use admins::{AdminRow, NewAdmin};
 pub use audit::{ActorKind, AuditRecord};
+pub use devices::{DeviceConnectionRow, DeviceSummary, NewDevice};
+pub use users::{NewUser, UserRow, UserSummary};
+pub use vaults::{NewStorageAccount, NewVault, StorageAccountRow, VaultRow, VaultSummary};
 
 static MIGRATOR: Migrator = sqlx::migrate!("./migrations");
 
@@ -47,6 +53,8 @@ pub enum StoreError {
          ({supported}); downgrades are not supported"
     )]
     NewerSchema { applied: i64, supported: i64 },
+    #[error("{0} already exists")]
+    Conflict(String),
     #[error("control store value `{0}` is corrupt")]
     CorruptMeta(&'static str),
     #[error(
@@ -235,6 +243,14 @@ impl Store {
     pub async fn installation_id(&self) -> Result<String, StoreError> {
         self.meta_get_or_insert(META_INSTALLATION_ID, &uuid::Uuid::now_v7().to_string())
             .await
+    }
+}
+
+/// Maps a unique-constraint violation to [`StoreError::Conflict`].
+pub(crate) fn conflict_or(error: sqlx::Error, what: impl FnOnce() -> String) -> StoreError {
+    match &error {
+        sqlx::Error::Database(db) if db.is_unique_violation() => StoreError::Conflict(what()),
+        _ => StoreError::Database(error),
     }
 }
 

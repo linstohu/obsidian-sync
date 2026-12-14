@@ -13,4 +13,5 @@ pub mod observe;
 pub mod plane;
 pub mod policy;
 pub mod reconcile;
+pub mod service;
 pub mod store;

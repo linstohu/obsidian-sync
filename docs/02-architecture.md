@@ -289,12 +289,14 @@ obsync serve
 crates/obsync/src/
   main.rs
   bootstrap.rs    首次启动的自动初始化：机密文件、主密钥、初始管理员
-  cli/            serve · init · admin · doctor · backup · migrate
+  cli/            serve · init · admin · user · vault · device · doctor · backup · migrate
   config/         加载、校验、默认值；机密文件读取
   plane/
     sync/         同步面路由与处理管线
     admin/        管理面路由、入口守卫、会话、管理 API、SSE、静态资源
     net.rs        客户端 IP 解析（两个面共用）
+  service/        应用服务：创建用户 / 仓库 / 设备、签发与轮换 token、管理员账号等用例；
+                  组合领域规则、加密与存储，并写审计。命令行与管理 API 共用
   domain/         用户、仓库、设备、管理员的业务规则与状态机
   policy/         请求范围策略、访问级别、失败预算、限流、熔断（纯逻辑）
   reconcile/      调和器
@@ -309,8 +311,9 @@ docs/
 
 **依赖规则**
 
-- `plane → domain / policy → store / couch`，不允许反向依赖。
-- `policy` 与 `domain` 不依赖 HTTP 框架和 IO，可以直接做单元测试和属性测试。
+- `plane / cli → service → domain / policy`，`service → store / couch`，不允许反向依赖。
+- `policy` 与 `domain` 不依赖 HTTP 框架和 IO，可以直接做单元测试和属性测试；需要 IO 的组合放在 `service`。
+- 命令行与管理 API 调用同一个 `service` 函数，行为与审计一致，只是操作者不同（`cli` / `admin`）。
 - 与部署平台相关的信息（监听地址、开放模式、可信代理、公开地址、初始管理员）**只能来自 `config`**。将来移植到其他平台时，只增加新的配置来源，不修改业务模块。
 
 ## 6. 技术选型

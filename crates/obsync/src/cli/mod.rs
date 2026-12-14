@@ -1,5 +1,7 @@
 //! Command-line entry point. See `docs/08-deployment-operations.md` §4.
 
+mod manage;
+
 use std::path::PathBuf;
 
 use anyhow::Context as _;
@@ -39,6 +41,34 @@ enum Command {
     Serve(ConfigArgs),
     /// Apply pending control store migrations and exit.
     Migrate(ConfigArgs),
+    /// Manage administrators.
+    Admin {
+        #[command(flatten)]
+        config: ConfigArgs,
+        #[command(subcommand)]
+        command: manage::AdminCommand,
+    },
+    /// Manage users (temporary until the admin console exists).
+    User {
+        #[command(flatten)]
+        config: ConfigArgs,
+        #[command(subcommand)]
+        command: manage::UserCommand,
+    },
+    /// Manage vaults (temporary until the admin console exists).
+    Vault {
+        #[command(flatten)]
+        config: ConfigArgs,
+        #[command(subcommand)]
+        command: manage::VaultCommand,
+    },
+    /// Manage devices (temporary until the admin console exists).
+    Device {
+        #[command(flatten)]
+        config: ConfigArgs,
+        #[command(subcommand)]
+        command: manage::DeviceCommand,
+    },
     /// Print version information.
     Version,
 }
@@ -46,7 +76,12 @@ enum Command {
 #[derive(Debug, Args)]
 struct ConfigArgs {
     /// Path to the configuration file.
-    #[arg(long, env = "OBSYNC_CONFIG", default_value = "/etc/obsync/config.toml")]
+    #[arg(
+        long,
+        global = true,
+        env = "OBSYNC_CONFIG",
+        default_value = "/etc/obsync/config.toml"
+    )]
     config: PathBuf,
 }
 
@@ -55,6 +90,10 @@ pub async fn run() -> anyhow::Result<()> {
     match Cli::parse().command {
         Command::Serve(args) => serve(args).await,
         Command::Migrate(args) => migrate(args).await,
+        Command::Admin { config, command } => manage::admin(config, command).await,
+        Command::User { config, command } => manage::user(config, command).await,
+        Command::Vault { config, command } => manage::vault(config, command).await,
+        Command::Device { config, command } => manage::device(config, command).await,
         Command::Version => {
             println!("obsync {}", env!("CARGO_PKG_VERSION"));
             Ok(())

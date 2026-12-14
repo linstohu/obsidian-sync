@@ -20,13 +20,7 @@ pub enum AdminRuleError {
 
 /// Validates an administrator username: `^[a-z0-9][a-z0-9._-]{1,31}$`.
 pub fn validate_username(username: &str) -> Result<(), AdminRuleError> {
-    let bytes = username.as_bytes();
-    let valid = (2..=32).contains(&bytes.len())
-        && (bytes[0].is_ascii_lowercase() || bytes[0].is_ascii_digit())
-        && bytes.iter().all(|b| {
-            b.is_ascii_lowercase() || b.is_ascii_digit() || matches!(b, b'.' | b'_' | b'-')
-        });
-    if valid {
+    if super::is_identifier(username, 2, 32, b"._-") {
         Ok(())
     } else {
         Err(AdminRuleError::InvalidUsername)

@@ -15,9 +15,10 @@ use std::{
 use zeroize::Zeroizing;
 
 use crate::{
-    crypto::{MasterKey, MasterKeyError, PasswordError, PasswordHasher, random},
-    domain::admin::{self, AdminRuleError},
-    store::{ActorKind, AuditRecord, NewAdmin, Store, StoreError},
+    crypto::{MasterKey, MasterKeyError, PasswordHasher, random},
+    domain::admin::AdminRuleError,
+    service::{self, Actor, ServiceError},
+    store::{Store, StoreError},
 };
 
 #[derive(Debug, thiserror::Error)]
@@ -43,9 +44,19 @@ pub enum BootstrapError {
     #[error(transparent)]
     Store(#[from] StoreError),
     #[error(transparent)]
-    Password(#[from] PasswordError),
+    Service(ServiceError),
     #[error(transparent)]
     Random(#[from] random::RandomError),
+}
+
+impl From<ServiceError> for BootstrapError {
+    fn from(error: ServiceError) -> Self {
+        match error {
+            ServiceError::AdminRule(rule) => Self::InvalidAdmin(rule),
+            ServiceError::Store(store) => Self::Store(store),
+            other => Self::Service(other),
+        }
+    }
 }
 
 /// Whether a secret was found or created by this call.
@@ -178,38 +189,18 @@ pub async fn ensure_admin(
         });
     }
 
-    admin::validate_username(&initial.username)?;
-    let (password, generated) = match &initial.password {
-        Some(password) => {
-            admin::check_password_strength(password, &initial.username)?;
-            (password.clone(), false)
-        }
-        None => (random::human_password()?, true),
-    };
-
-    let id = uuid::Uuid::now_v7().to_string();
-    let password_hash = hasher.hash(&password)?;
-    store
-        .insert_admin(
-            &NewAdmin {
-                id: &id,
-                username: &initial.username,
-                password_hash: &password_hash,
-                must_change_password: generated,
-            },
-            &AuditRecord::new(ActorKind::System, "admin.created")
-                .target("admin", &id)
-                .detail(serde_json::json!({
-                    "username": initial.username,
-                    "source": "bootstrap",
-                    "password": if generated { "generated" } else { "provided" },
-                })),
-        )
-        .await?;
+    let created = service::admins::create(
+        store,
+        hasher,
+        Actor::System,
+        &initial.username,
+        initial.password.as_deref().map(String::as_str),
+    )
+    .await?;
 
     Ok(AdminBootstrap::Created {
         username: initial.username.clone(),
-        generated_password: generated.then_some(password),
+        generated_password: created.generated_password,
     })
 }
 

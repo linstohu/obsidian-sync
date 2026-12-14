@@ -5,6 +5,7 @@
 mod master_key;
 mod password;
 pub mod random;
+pub mod token;
 
 pub use master_key::{MasterKey, MasterKeyError};
 pub use password::{PasswordError, PasswordHasher};
