@@ -1,0 +1,59 @@
+# Reference deployment. See docs/08-deployment-operations.md §2.
+#
+#   cp deploy/config.example.toml deploy/config.toml   # then edit sync.public_url
+#   docker compose -f deploy/compose.yaml up -d --build
+#   docker compose -f deploy/compose.yaml logs obsync   # initial admin password, once
+#
+# CouchDB publishes no ports: it is reachable only by obsync on the backend
+# network. obsync generates the CouchDB admin password on first start;
+# CouchDB waits for that file before starting.
+name: obsync
+
+services:
+  obsync:
+    build:
+      context: ..
+    image: obsync:local
+    restart: unless-stopped
+    environment:
+      OBSYNC_CONFIG: /etc/obsync/config.toml
+      # Optional, read only while no administrator exists:
+      # OBSYNC_ADMIN_USERNAME: admin
+      # OBSYNC_ADMIN_PASSWORD_FILE: /run/secrets/admin_password
+    volumes:
+      - ./config.toml:/etc/obsync/config.toml:ro
+      - obsync-data:/data          # control store and master key
+      - obsync-secrets:/secrets    # shared with CouchDB
+    ports:
+      - "8080:8080"                # sync plane (devices)
+      - "127.0.0.1:8081:8081"      # admin plane (this host only)
+    networks: [backend]
+
+  couchdb:
+    image: couchdb:3.5
+    restart: unless-stopped
+    depends_on:
+      obsync:
+        condition: service_started
+    # Wait until obsync has generated the admin password, then hand over to
+    # the image's own entrypoint.
+    entrypoint: ["/bin/sh", "-c"]
+    command:
+      - |
+        while [ ! -s /secrets/couchdb_admin_password ]; do sleep 1; done
+        export COUCHDB_PASSWORD="$$(cat /secrets/couchdb_admin_password)"
+        exec tini -- /docker-entrypoint.sh /opt/couchdb/bin/couchdb
+    environment:
+      COUCHDB_USER: admin
+    volumes:
+      - couchdb-data:/opt/couchdb/data
+      - obsync-secrets:/secrets:ro
+    networks: [backend]            # no published ports
+
+networks:
+  backend: {}
+
+volumes:
+  obsync-data: {}
+  obsync-secrets: {}
+  couchdb-data: {}

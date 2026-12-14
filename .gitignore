@@ -47,3 +47,4 @@ Thumbs.db
 # ---- 日志 ----
 *.log
 logs/
+deploy/config.toml

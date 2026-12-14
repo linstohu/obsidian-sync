@@ -71,53 +71,17 @@ $ docker compose logs obsync                    # 首次启动时显示一次初
 
 ### 2.2 参考 `compose.yaml`
 
-obsync 必须先于 CouchDB 启动：它负责生成 CouchDB 管理员密码，CouchDB 等到密码文件出现后再启动；obsync 自己在连接 CouchDB 时等待其就绪。
+参考部署在仓库的 `deploy/compose.yaml`，要点：
 
-```yaml
-services:
-  obsync:
-    image: ghcr.io/<org>/obsync:1
-    restart: unless-stopped
-    environment:
-      OBSYNC_CONFIG: /etc/obsync/config.toml
-      # 可选：OBSYNC_ADMIN_USERNAME、OBSYNC_ADMIN_PASSWORD(_FILE)
-    volumes:
-      - ./config.toml:/etc/obsync/config.toml:ro
-      - obsync-data:/data            # 控制存储与主密钥
-      - obsync-secrets:/secrets      # 与 CouchDB 共享的机密
-    ports:
-      - "8080:8080"
-      - "127.0.0.1:8081:8081"
-    networks: [internal]
+- 两个服务：`obsync`（镜像由仓库根目录的 `Dockerfile` 构建）与官方 `couchdb:3.5`。
+- CouchDB **不发布任何端口**，只在 `backend` 网络上被 obsync 访问。
+- obsync 必须先于 CouchDB 启动：它负责生成 CouchDB 管理员密码；CouchDB 容器用 `sh -c` 等待共享卷中的密码文件出现，再交给官方入口脚本（`tini -- /docker-entrypoint.sh`）完成初始化。obsync 在连接 CouchDB 时最多等待 120 秒。
+- 三个命名卷：`obsync-data`（控制存储与主密钥）、`obsync-secrets`（与 CouchDB 共享，CouchDB 只读挂载）、`couchdb-data`。
+- 同步面 `8080` 对外发布；管理面 `8081` 只发布到本机回环地址。
 
-  couchdb:
-    image: couchdb:3.5
-    restart: unless-stopped
-    depends_on:
-      obsync: { condition: service_started }
-    # 等待 obsync 生成管理员密码，再交给官方入口脚本完成初始化
-    entrypoint: ["/bin/sh", "-c"]
-    command:
-      - |
-        while [ ! -s /secrets/couchdb_admin_password ]; do sleep 1; done
-        export COUCHDB_PASSWORD="$$(cat /secrets/couchdb_admin_password)"
-        exec tini -- /docker-entrypoint.sh /opt/couchdb/bin/couchdb
-    environment:
-      COUCHDB_USER: admin
-    volumes:
-      - couchdb-data:/opt/couchdb/data
-      - obsync-secrets:/secrets:ro
-    networks: [internal]             # 不映射任何端口
+obsync 镜像基于 distroless（无 shell），以 uid 65532 运行；`/data` 与 `/secrets` 在镜像中预建为该用户所有、权限 `0700`，命名卷首次创建时继承。CouchDB 容器的入口脚本以 root 读取密码文件后再降权运行。
 
-networks:
-  internal: {}
-volumes:
-  obsync-data: {}
-  obsync-secrets: {}
-  couchdb-data: {}
-```
-
-> CouchDB 容器的入口命令依赖官方镜像的入口脚本，发布前以实际镜像验证（见 [09](09-roadmap.md)）。
+在镜像发布之前，用 `docker compose -f deploy/compose.yaml up -d --build` 在本机构建。
 
 ## 3. 配置参考
 

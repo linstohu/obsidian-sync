@@ -1,0 +1,9 @@
+.git
+target
+**/node_modules
+tests/e2e
+web/node_modules
+web/dist
+deploy/config.toml
+*.db
+*.db-*
