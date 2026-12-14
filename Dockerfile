@@ -4,7 +4,7 @@
 FROM rust:1.99-bookworm AS build
 WORKDIR /src
 # Limit parallel compile jobs on small machines: --build-arg CARGO_BUILD_JOBS=1
-ARG CARGO_BUILD_JOBS
+ARG CARGO_BUILD_JOBS=default
 ENV CARGO_BUILD_JOBS=${CARGO_BUILD_JOBS}
 COPY . .
 RUN --mount=type=cache,target=/usr/local/cargo/registry \
