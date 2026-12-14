@@ -156,7 +156,7 @@ CREATE INDEX audit_target ON audit_events(target_kind, target_id, ts);
 
 ## 4. 审计动作
 
-`auth.admin.login`、`auth.admin.login_failed`、`auth.admin.logout`、`auth.admin.password_changed`、`auth.device.failed`（按 login + IP 每分钟聚合）、`lockout.set`、`lockout.cleared`、`admin.created`、`admin.deleted`、`user.*`、`vault.created`、`vault.state_changed`、`vault.compacted`、`vault.reset`、`vault.deleted`、`storage_account.rotated`、`device.created`、`device.updated`、`device.token_rotated`、`device.deleted`、`device.first_seen`、`sync.forbidden`（按设备 + 路由类别每分钟聚合）、`system.started`、`system.config_warning`。
+`auth.admin.login`、`auth.admin.login_failed`、`auth.admin.logout`、`auth.admin.password_changed`、`auth.admin.password_reset`（命令行重置）、`auth.device.failed`（按 login + IP 每分钟聚合）、`lockout.set`、`lockout.cleared`、`admin.created`、`admin.deleted`、`user.*`、`vault.created`、`vault.state_changed`、`vault.compacted`、`vault.reset`、`vault.deleted`、`storage_account.rotated`、`device.created`、`device.updated`、`device.token_rotated`、`device.deleted`、`device.first_seen`、`sync.forbidden`（按设备 + 路由类别每分钟聚合）、`system.started`、`system.config_warning`。
 
 ## 5. 约束
 

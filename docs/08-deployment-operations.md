@@ -197,6 +197,9 @@ format            = "json"
 - 主密钥文件缺失，但控制存储已经记录过主密钥。
 - 机密文件存在但为空。
 - 需要创建初始管理员，但部署者设定的用户名或密码不满足策略。
+- `couchdb.url` 不是 `http://`（CouchDB 只在内部网络访问）。
+- CouchDB 在 120 秒内没有就绪，或拒绝管理员凭据（例如密码文件被替换，而 CouchDB 已用旧密码初始化）。
+- CouchDB 版本低于 3.3。
 
 以下情况**启动但告警**：
 
@@ -240,6 +243,7 @@ format            = "json"
 |---|---|---|
 | `chttpd/require_valid_user` | `true` | 拒绝匿名访问 |
 | `chttpd_auth/require_valid_user` | `true` | 同上 |
+| `chttpd/require_valid_user_except_for_up` | `true` | 只开放无状态的 `/_up`，供容器健康检查使用 |
 | `chttpd/enable_cors` | `false` | CORS 由网关处理 |
 | `chttpd/max_http_request_size` | `4294967296` | LiveSync 建议值 |
 | `couchdb/max_document_size` | `50000000` | LiveSync 建议值 |

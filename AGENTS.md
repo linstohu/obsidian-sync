@@ -45,6 +45,10 @@ obsync：自托管的 Obsidian 同步服务端。Rust 网关把 CouchDB 封装�
 ```sh
 cargo build                                   # 构建
 cargo test                                    # 全部测试
+# 针对真实 CouchDB 的测试（未设置变量时自动跳过）：
+docker run -d --name obsync-couch-dev -p 127.0.0.1:15984:5984 \
+  -e COUCHDB_USER=admin -e COUCHDB_PASSWORD=devpass couchdb:3.5
+OBSYNC_TEST_COUCHDB_URL=http://admin:devpass@127.0.0.1:15984 cargo test
 cargo fmt --all --check                       # 格式检查
 cargo clippy --all-targets -- -D warnings     # 静态检查（必须零警告）
 cargo run -p obsync -- serve --config deploy/config.example.toml   # 本地运行

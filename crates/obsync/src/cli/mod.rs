@@ -2,7 +2,7 @@
 
 mod manage;
 
-use std::path::PathBuf;
+use std::{path::PathBuf, sync::Arc, time::Duration};
 
 use anyhow::Context as _;
 use clap::{Args, Parser, Subcommand};
@@ -12,8 +12,9 @@ use zeroize::Zeroizing;
 use crate::{
     bootstrap::{self, AdminBootstrap, InitialAdmin, Provenance},
     config::Config,
+    couch::CouchAdmin,
     crypto::{PasswordHasher, random},
-    observe, plane,
+    observe, plane, reconcile,
     store::{MasterKeyCheck, MigrationReport, Store},
 };
 
@@ -23,6 +24,9 @@ const ENV_ADMIN_USERNAME: &str = "OBSYNC_ADMIN_USERNAME";
 const ENV_ADMIN_PASSWORD: &str = "OBSYNC_ADMIN_PASSWORD";
 const ENV_ADMIN_PASSWORD_FILE: &str = "OBSYNC_ADMIN_PASSWORD_FILE";
 const DEFAULT_ADMIN_USERNAME: &str = "admin";
+
+/// How long `serve` waits for CouchDB to accept the admin credentials.
+const COUCHDB_STARTUP_TIMEOUT: Duration = Duration::from_secs(120);
 
 #[derive(Debug, Parser)]
 #[command(
@@ -151,7 +155,7 @@ async fn serve(args: ConfigArgs) -> anyhow::Result<()> {
     // Startup order follows docs/02-architecture.md §4.5. The CouchDB
     // password comes first: the CouchDB container waits for this file.
     let couchdb_password_file = &config.couchdb.admin_password_file;
-    let (_couchdb_password, provenance) =
+    let (couchdb_password, provenance) =
         bootstrap::ensure_secret_file(couchdb_password_file, || Ok(random::machine_secret()?))?;
     if provenance == Provenance::Generated {
         tracing::info!(path = %couchdb_password_file.display(), "generated CouchDB admin password");
@@ -200,6 +204,31 @@ async fn serve(args: ConfigArgs) -> anyhow::Result<()> {
 
     let installation_id = store.installation_id().await?;
 
+    let couch = CouchAdmin::new(
+        config.couchdb.url.clone(),
+        &config.couchdb.admin_user,
+        &couchdb_password,
+    )?;
+    drop(couchdb_password);
+    tracing::info!(url = %config.couchdb.url, "waiting for CouchDB");
+    let version = couch
+        .wait_ready(COUCHDB_STARTUP_TIMEOUT)
+        .await
+        .context("CouchDB did not become ready")?;
+    anyhow::ensure!(
+        reconcile::version_supported(&version),
+        "CouchDB {version} is not supported; {}.{} or newer is required",
+        reconcile::MIN_COUCHDB_VERSION.0,
+        reconcile::MIN_COUCHDB_VERSION.1,
+    );
+    tracing::info!(version, "CouchDB is ready");
+
+    let reconciler = reconcile::Reconciler::new(store.clone(), couch, Arc::new(master_key));
+    let (mut runner, _reconcile_handle) = reconcile::Runner::new(reconciler);
+    runner.full_pass().await;
+    let (stop_reconciler, reconciler_stopped) = tokio::sync::watch::channel(false);
+    let reconciler_task = tokio::spawn(runner.run(reconciler_stopped));
+
     let bound = plane::Bound::bind(&config).await?;
     tracing::info!(
         version = env!("CARGO_PKG_VERSION"),
@@ -210,7 +239,17 @@ async fn serve(args: ConfigArgs) -> anyhow::Result<()> {
         "obsync started",
     );
 
-    bound.serve(&config, shutdown_signal()).await?;
+    let served = bound
+        .serve(&config, async move {
+            shutdown_signal().await;
+            let _ = stop_reconciler.send(true);
+        })
+        .await;
+    // Dropping the sender on an early error also stops the reconciler.
+    if let Err(error) = reconciler_task.await {
+        tracing::error!(%error, "reconciler task failed");
+    }
+    served?;
     store.close().await;
     tracing::info!("obsync stopped");
     Ok(())

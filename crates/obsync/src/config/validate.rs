@@ -195,8 +195,12 @@ impl Config {
     }
 
     fn validate_infrastructure(&self, errors: &mut Vec<String>) {
-        if !matches!(self.couchdb.url.scheme(), "http" | "https") {
-            errors.push("couchdb.url must use http or https".to_owned());
+        // CouchDB lives on the internal network; TLS is out of scope.
+        if self.couchdb.url.scheme() != "http" {
+            errors.push(
+                "couchdb.url must use http:// (CouchDB is only reached on the internal network)"
+                    .to_owned(),
+            );
         }
         if self.couchdb.admin_user.is_empty() {
             errors.push("couchdb.admin_user must not be empty".to_owned());
@@ -296,6 +300,18 @@ mod tests {
     fn unknown_keys_are_rejected() {
         let error = parse(&format!("{PRIVATE}\nsurprise = true\n")).unwrap_err();
         assert!(matches!(error, ConfigError::Load(_)), "{error}");
+    }
+
+    #[test]
+    fn couchdb_url_must_be_plain_http() {
+        let problems = problems(&format!(
+            "{PRIVATE}\n[couchdb]\nurl = \"https://couchdb:5984\"\n"
+        ));
+        assert!(
+            problems
+                .iter()
+                .any(|p| p.contains("couchdb.url must use http://"))
+        );
     }
 
     #[test]
