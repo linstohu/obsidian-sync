@@ -5,6 +5,7 @@
 //! forward with the vault's storage account.
 
 mod cors;
+mod reset;
 mod respond;
 
 pub use respond::{REALM, unauthorized};
@@ -139,6 +140,19 @@ async fn handle(
         }
     };
     span.record("route", allowed.route.category());
+
+    match allowed.route {
+        Route::DbCreate => return respond::file_exists(),
+        Route::DbReset => {
+            let request_id = request
+                .extensions()
+                .get::<RequestId>()
+                .map(|id| id.0.to_string())
+                .unwrap_or_default();
+            return reset::reset(&state, &device, ip, &request_id).await;
+        }
+        _ => {}
+    }
 
     forward(
         &state,

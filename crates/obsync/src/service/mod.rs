@@ -56,6 +56,9 @@ pub enum ServiceError {
     NotFound(String),
     #[error("{0}")]
     Ambiguous(String),
+    /// The target exists but its current state does not allow the change.
+    #[error("{0}")]
+    Conflict(String),
     #[error(transparent)]
     Store(#[from] StoreError),
     #[error(transparent)]

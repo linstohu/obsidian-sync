@@ -25,6 +25,10 @@ pub struct Allowed {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Route {
     DbInfo,
+    /// `PUT /{db}`: answered by obsync (the database always exists).
+    DbCreate,
+    /// `DELETE /{db}`: a reset request, carried out by the reconciler.
+    DbReset,
     Changes(ChangesFeed),
     AllDocs,
     BulkGet,
@@ -40,6 +44,8 @@ impl Route {
     pub fn category(self) -> &'static str {
         match self {
             Self::DbInfo => "db_info",
+            Self::DbCreate => "db_create",
+            Self::DbReset => "db_reset",
             Self::Changes(_) => "changes",
             Self::AllDocs => "all_docs",
             Self::BulkGet => "bulk_get",
@@ -229,7 +235,9 @@ fn route(
         // `/{db}` and `/{db}/`
         [] | [""] => match method {
             Get | Head => Ok((Route::DbInfo, DB_INFO_PARAMS, false)),
-            Put | Delete => Err(Denial::Forbidden("db_admin")),
+            // Never forwarded: obsync answers these itself.
+            Put => Ok((Route::DbCreate, NO_PARAMS, true)),
+            Delete => Ok((Route::DbReset, NO_PARAMS, true)),
             _ => Err(forbidden_method),
         },
         ["_changes"] => match method {
@@ -523,8 +531,14 @@ mod tests {
             rw("GET", "/V_0193C7A21B2C7D3E8F40123456789ABC"),
             Err(Denial::Forbidden("other_db"))
         );
-        assert_eq!(rw("PUT", "/{db}"), Err(Denial::Forbidden("db_admin")));
-        assert_eq!(rw("DELETE", "/{db}"), Err(Denial::Forbidden("db_admin")));
+        assert_eq!(route_of(rw("PUT", "/{db}")), Route::DbCreate);
+        assert_eq!(route_of(rw("DELETE", "/{db}")), Route::DbReset);
+        assert_eq!(ro("PUT", "/{db}"), Err(Denial::Forbidden("read_only")));
+        assert_eq!(ro("DELETE", "/{db}"), Err(Denial::Forbidden("read_only")));
+        assert_eq!(
+            rw("DELETE", "/{db}?purge=true"),
+            Err(Denial::BadRequest("Unsupported query parameter."))
+        );
         for path in ["/{db}/_design/chunks", "/{db}/_design/x/_view/y"] {
             assert_eq!(rw("GET", path), Err(Denial::Forbidden("design")), "{path}");
         }

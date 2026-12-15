@@ -56,10 +56,12 @@
 | POST | `/{db}/_bulk_docs` | body 中任何文档的 `_id` 都不能以 `_design/` 开头 |
 | PUT, DELETE | `/{db}/{docid}`、`/{db}/{docid}/{attachment}` | `docid` 不以 `_` 开头 |
 | DELETE | `/{db}/_local/{id}` | |
+| PUT | `/{db}` | 不转发，obsync 直接返回 `412 file_exists`（数据库始终存在） |
+| DELETE | `/{db}` | 不转发，视为重置请求：仓库没有数据时由调和器重置，否则拒绝，见 §4.6 |
 
 ### 4.3 其他一律拒绝
 
-包括但不限于：`/`、`/_session`、`/_utils`（Fauxton）、`/_up`、`/_all_dbs`、`/_dbs_info`、`/_node/*`、`/_config`、`/_users`、`/_replicator`、`/_replicate`、`/_active_tasks`、`/_scheduler/*`、`/_uuids`、`PUT /{db}`、`DELETE /{db}`、`/{db}/_security`、`/{db}/_purge`、`/{db}/_compact`、`/{db}/_view_cleanup`、`/{db}/_design/*`、`/{db}/_find`、`/{db}/_index`、`/{db}/_explain`，以及其他任何以 `_` 开头的段。
+包括但不限于：`/`、`/_session`、`/_utils`（Fauxton）、`/_up`、`/_all_dbs`、`/_dbs_info`、`/_node/*`、`/_config`、`/_users`、`/_replicator`、`/_replicate`、`/_active_tasks`、`/_scheduler/*`、`/_uuids`、`/{db}/_security`、`/{db}/_purge`、`/{db}/_compact`、`/{db}/_view_cleanup`、`/{db}/_design/*`、`/{db}/_find`、`/{db}/_index`、`/{db}/_explain`，以及其他任何以 `_` 开头的段。
 
 ```
 403 {"error":"forbidden","reason":"This operation is not permitted."}
@@ -84,6 +86,25 @@
 - 以下两个功能会被拒绝，不影响同步：
   - 设置向导中可选的"检查 CouchDB 配置"面板读取 `/_node/_local/_config`（需要 CouchDB 管理员）。服务端配置由调和器负责，面板中显示失败即可。
   - 维护功能"清理未使用的 chunk"会创建 `_design/chunks` 视图并调用 `_purge`。`_purge` 不可逆且影响所有设备，不对设备开放；空间回收由管理面的压缩功能负责。
+- "用本机覆盖服务器"（首台设备初始化、重建）会先 `DELETE /{db}` 再重新连接，处理方式见 §4.6。
+
+### 4.6 设备发起的仓库重置
+
+LiveSync 的"用本机覆盖服务器"（`Overwrite Server Data with This Device's Files`，旧版为 `Rebuild everything` / `Overwrite remote`）依次：在 `_local` 写入锁定标记 → `DELETE /{db}` → 重新连接（`GET /{db}`，返回 `404` 时 `PUT /{db}`）→ 上传本机全部数据。
+
+如果设备可以无条件删除数据库，一台目录为空或内容不全的设备执行一次"覆盖"，就会清空所有设备同步过的笔记。因此：
+
+| 仓库状态 | 读写设备的 `DELETE /{db}` |
+|---|---|
+| **没有数据**：`_all_docs` 中除 LiveSync 的系统文档（`obsydian_livesync_version`、`syncinfo`）外没有任何文档 | 仓库置为 `resetting`，由调和器删除并重建数据库、恢复 `_security`；网关等待仓库回到 `ready`（最多 30 秒，通常不到 1 秒）后返回 `200 {"ok":true}`。超时返回 `503` |
+| **有数据** | 拒绝：`403`，`reason` 说明"仓库已有数据，需由管理员重置"，写审计 `vault.reset_refused` |
+
+- 只读设备的 `DELETE /{db}` 一律 `403`。
+- 判断用存储账号读取 `_all_docs?limit=3`；CouchDB 管理员凭据不进入同步面，删除与重建只由调和器执行（安全约束 4、11）。
+- `_local` 文档（检查点、锁定标记、同步参数）不出现在 `_all_docs` 中，不算数据；已删除的文档也不算。
+- 判断与重置之间存在极短的竞争窗口：另一台设备恰好在这期间上传的数据会随重置一起删除。只有多台设备同时初始化同一个空仓库时才可能发生。
+- 有数据的仓库由管理员重置（命令行 `obsync vault reset <仓库> --yes`，之后是控制台），之后仓库为空，设备即可执行"覆盖"。这一步是有意的人工确认点。
+- 成功的重置写审计 `vault.reset`（发起者为设备），并经过 `vault.state_changed`（`resetting → ready`）。
 
 ## 5. 转发
 

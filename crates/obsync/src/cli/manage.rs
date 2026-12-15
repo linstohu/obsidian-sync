@@ -90,6 +90,18 @@ pub(super) enum VaultCommand {
     },
     /// List vaults.
     List,
+    /// Delete all data of a vault on the server. The reconciler deletes and
+    /// recreates the database; devices keep their credentials.
+    Reset {
+        /// Vault name.
+        name: String,
+        /// Owner; may be omitted when only one user exists.
+        #[arg(long)]
+        user: Option<String>,
+        /// Confirm that all synced data of the vault on the server is deleted.
+        #[arg(long)]
+        yes: bool,
+    },
 }
 
 #[derive(Debug, Subcommand)]
@@ -313,6 +325,26 @@ pub(super) async fn vault(args: ConfigArgs, command: VaultCommand) -> anyhow::Re
                     shell_quote(&vault.name),
                     user.name
                 );
+            }
+            VaultCommand::Reset { name, user, yes } => {
+                if !yes {
+                    anyhow::bail!(
+                        "resetting deletes all data of the vault on the server; \
+                         run again with --yes to confirm"
+                    );
+                }
+                let vault =
+                    service::vaults::reset(&store, Actor::Cli, user.as_deref(), &name).await?;
+                outln!("vault reset requested: {}", vault.name);
+                outln!("  database: {}", vault.couch_db);
+                outln!();
+                outln!("The reconciler empties the database within a few seconds;");
+                outln!("check with: obsync vault list");
+                outln!();
+                outln!("Then, in Self-hosted LiveSync:");
+                outln!("  1. on the device that holds the complete notes, overwrite the server");
+                outln!("     with this device's files;");
+                outln!("  2. on every other device, fetch everything from the server again.");
             }
             VaultCommand::List => {
                 let rows = service::vaults::list(&store)

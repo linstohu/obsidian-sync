@@ -38,6 +38,31 @@ pub fn forbidden() -> Response {
     )
 }
 
+/// A refused vault reset. The reason is shown by LiveSync, so it says what
+/// to do instead.
+pub fn reset_refused() -> Response {
+    couch_error(
+        StatusCode::FORBIDDEN,
+        "forbidden",
+        "This vault already holds data, so a device cannot reset it. \
+         Ask the administrator to reset the vault, then overwrite the server again.",
+    )
+}
+
+/// `PUT /{db}`: the database always exists; CouchDB's own answer.
+pub fn file_exists() -> Response {
+    couch_error(
+        StatusCode::PRECONDITION_FAILED,
+        "file_exists",
+        "The database could not be created, the file already exists.",
+    )
+}
+
+/// `DELETE /{db}` completed: CouchDB's own answer.
+pub fn ok() -> Response {
+    (StatusCode::OK, Json(json!({ "ok": true }))).into_response()
+}
+
 pub fn bad_request(reason: &str) -> Response {
     couch_error(StatusCode::BAD_REQUEST, "bad_request", reason)
 }

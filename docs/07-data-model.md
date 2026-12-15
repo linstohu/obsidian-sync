@@ -157,7 +157,7 @@ CREATE INDEX audit_target ON audit_events(target_kind, target_id, ts);
 
 ## 4. 审计动作
 
-`auth.admin.login`、`auth.admin.login_failed`、`auth.admin.logout`、`auth.admin.password_changed`、`auth.admin.password_reset`（命令行重置）、`auth.device.failed`（按 login + IP + 原因每 30 秒聚合；login 只在格式合法时记录）、`lockout.set`、`lockout.cleared`、`admin.created`、`admin.deleted`、`user.*`、`vault.created`、`vault.state_changed`、`vault.compacted`、`vault.reset`、`vault.deleted`、`storage_account.rotated`、`device.created`、`device.updated`、`device.token_rotated`、`device.deleted`、`device.first_seen`、`sync.forbidden`（按设备 + 路由类别每 30 秒聚合）、`system.started`、`system.config_warning`。
+`auth.admin.login`、`auth.admin.login_failed`、`auth.admin.logout`、`auth.admin.password_changed`、`auth.admin.password_reset`（命令行重置）、`auth.device.failed`（按 login + IP + 原因每 30 秒聚合；login 只在格式合法时记录）、`lockout.set`、`lockout.cleared`、`admin.created`、`admin.deleted`、`user.*`、`vault.created`、`vault.state_changed`、`vault.compacted`、`vault.reset`（管理员、命令行或设备发起；设备只能重置没有数据的仓库）、`vault.reset_refused`（设备试图重置有数据的仓库）、`vault.deleted`、`storage_account.rotated`、`device.created`、`device.updated`、`device.token_rotated`、`device.deleted`、`device.first_seen`、`sync.forbidden`（按设备 + 路由类别每 30 秒聚合）、`system.started`、`system.config_warning`。
 
 ## 5. 约束
 

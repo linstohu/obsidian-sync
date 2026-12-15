@@ -83,6 +83,106 @@ obsync 镜像基于 distroless（无 shell），以 uid 65532 运行；`/data` �
 
 在镜像发布之前，用 `docker compose -f deploy/compose.yaml up -d --build` 在本机构建。
 
+### 2.3 从源码部署（镜像发布之前）
+
+在镜像发布之前，用仓库中的 `Dockerfile` 与 `deploy/compose.yaml` 在部署机器上构建。需要 Docker（Engine 24 及以上，含 Compose v2）与 git；机器至少 2 GB 可用内存。
+
+1. 获取代码：
+
+   ```sh
+   git clone https://github.com/linstohu/obsidian-sync.git
+   cd obsidian-sync
+   ```
+
+2. 生成配置，并把 `sync.public_url` 改为**设备访问同步服务的地址**。设备与服务端不在同一台机器时，填服务端的局域网 IP 或域名，不能填 `localhost`。下面的 `sed -i.bak` 在 Linux 与 macOS 上通用：
+
+   ```sh
+   cp deploy/config.example.toml deploy/config.toml
+   sed -i.bak 's#^public_url = "https://sync.example.com"#public_url = "http://192.168.1.10:8080"#' deploy/config.toml
+   sed -i.bak 's#^format = "json".*#format = "pretty"#' deploy/config.toml   # 可选：日志改为便于阅读的格式
+   rm deploy/config.toml.bak
+   grep -E '^(public_url|access|allowed_cidrs|format)' deploy/config.toml
+   ```
+
+   管理入口默认 `access = "private"`，只有 `allowed_cidrs` 中的地址能访问；compose 也只把 `8081` 发布到本机回环地址。
+
+3. 构建并启动。首次构建需要编译 Rust，视机器性能约 5～15 分钟；内存小于 4 GB 时先执行 `export CARGO_BUILD_JOBS=1` 并改用 `docker compose -f deploy/compose.yaml build --build-arg CARGO_BUILD_JOBS=1`，再执行 `up -d`：
+
+   ```sh
+   docker compose -f deploy/compose.yaml up -d --build
+   ```
+
+4. 确认两个容器都是 `running`（`couchdb` 不应出现 `Restarting`），并从日志中记下只显示一次的初始管理员密码：
+
+   ```sh
+   docker compose -f deploy/compose.yaml ps
+   docker compose -f deploy/compose.yaml logs obsync
+   ```
+
+   日志中出现 `CouchDB is ready` 与 `obsync started` 即启动完成。
+
+5. 创建用户、仓库与设备（管理控制台完成之前用命令行）：
+
+   ```sh
+   docker compose -f deploy/compose.yaml exec obsync obsync user create alice
+   docker compose -f deploy/compose.yaml exec obsync obsync vault create Notes --user alice
+   docker compose -f deploy/compose.yaml exec obsync obsync device create "Alice Mac" --vault Notes --user alice
+   ```
+
+   最后一条命令输出 LiveSync 的连接信息（URI、Username、Password、Database name）。设备 token 只显示一次。
+
+6. 在 Self-hosted LiveSync 中选择远端类型 CouchDB，填入上一步的四项。桌面端可以使用 `http://`；移动端（iOS / Android）只能连接 HTTPS，需要部署者自己的反向代理（见 §1）。
+
+   - **第一台设备**：在 LiveSync 设置的维护（Maintenance）页执行"用本机覆盖服务器"（`Overwrite Server Data with This Device's Files`，旧版为 `Rebuild everything`），再在同步设置中选择 LiveSync 模式。新建的仓库没有数据，obsync 允许这次覆盖（见 [04 §4.6](04-sync-plane.md)）。
+   - **其他设备**：在第一台设备上用 `Copy settings as a new Setup URI` 生成 Setup URI，在新设备上导入；或者手动填写该设备自己的四项连接信息后，选择从服务器拉取（Fetch）。每台设备使用自己的 login 与 token。
+   - 设置向导中的"检查数据库配置"（Check database configuration）会显示失败：它读取 CouchDB 管理员配置，obsync 不对设备开放。服务端配置由 obsync 自动维护，忽略即可。
+
+清理（删除容器与全部数据，不可恢复）：
+
+```sh
+docker compose -f deploy/compose.yaml down -v
+```
+
+### 2.4 平台支持与已知问题
+
+| 平台 | 状态 |
+|---|---|
+| Linux x86_64，Docker Engine（Debian 13 实测） | 已验证：compose 部署、PouchDB 端到端复制 |
+| macOS Intel，OrbStack | **不可用**：CouchDB 反复重启，见下文 |
+| macOS（Apple Silicon 或 Docker Desktop）、Linux arm64、Windows | 未验证 |
+
+**macOS 上 CouchDB 反复重启（退出码 134）**
+
+现象：`couchdb` 容器处于 `Restarting (134)`；`docker compose logs couchdb` 中反复出现
+
+```
+OS monotonic time stepped backwards!
+```
+
+obsync 日志中随之出现 `CouchDB did not become ready`。
+
+原因：CouchDB 运行在 Erlang 虚拟机上。Erlang 每次读取操作系统的单调时钟都会检查它是否倒退，发现倒退立即中止进程；该检查在 Erlang 编译时固定启用（`erl_time.h` 中的 `ERTS_CHECK_MONOTONIC_TIME`），没有运行参数可以关闭。macOS 上的容器运行在一个 Linux 虚拟机中，当这个虚拟机的时钟源是不稳定的 `tsc` 时，单调时钟会出现亚毫秒级的倒退，CouchDB 随即崩溃。这是宿主环境的限制，修改 obsync 或 CouchDB 的配置都无法绕过。
+
+检查容器所在虚拟机的时钟源：
+
+```sh
+docker run --rm alpine sh -c 'echo current: $(cat /sys/devices/system/clocksource/clocksource0/current_clocksource); echo available: $(cat /sys/devices/system/clocksource/clocksource0/available_clocksource)'
+```
+
+- `current` 是 `kvm-clock`、`hpet` 等非 `tsc` 时钟源：不受此问题影响。
+- `current` 是 `tsc`，但 `available` 中还有 `kvm-clock` 或 `hpet`：可以临时切换（重启 Docker 运行环境后恢复）：
+
+  ```sh
+  docker run --rm --privileged alpine sh -c 'echo kvm-clock > /sys/devices/system/clocksource/clocksource0/current_clocksource'
+  ```
+
+- `available` 中只有 `tsc`（Intel Mac 上的 OrbStack 实测如此）：这个环境无法稳定运行 CouchDB。
+
+在 macOS 上测试时的建议：
+
+- **推荐**：把服务端部署在 Linux 机器上（局域网中的机器或云服务器），Mac 上的 Obsidian 只作为客户端连接。这与真实部署一致。
+- 尝试其他 Docker 运行环境（例如 Docker Desktop），先用上面的命令检查时钟源，不是只有 `tsc` 再部署。此组合未经验证。
+
 ## 3. 配置参考
 
 优先级：内置默认值 < `config.toml` < 环境变量（`OBSYNC__<SECTION>__<KEY>`）< 命令行参数。
@@ -182,6 +282,7 @@ format            = "json"
 | `obsync admin list` | 列出管理员 |
 | `obsync user create <名称> [--display-name]` · `user list` | 创建 / 列出用户 |
 | `obsync vault create <名称> [--user]` · `vault list` | 创建 / 列出仓库（只写期望状态，由调和器创建数据库） |
+| `obsync vault reset <名称> [--user] --yes` | 删除仓库在服务器上的全部数据（调和器删除并重建数据库，设备凭据不变）。之后在保存完整笔记的设备上执行 LiveSync 的"覆盖服务器"，其他设备重新拉取 |
 | `obsync device create <设备名> --vault <仓库> [--user] [--platform] [--read-only] [--login]` | 添加设备，显示一次连接信息 |
 | `obsync device rotate-token <login>` · `device list` | 轮换 token（旧 token 立即失效）/ 列出设备 |
 | `obsync doctor` | 检查配置、机密、控制存储、CouchDB 连接与配置、CouchDB 是否从外部可达、监听地址 |

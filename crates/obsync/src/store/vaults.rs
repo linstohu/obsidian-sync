@@ -131,4 +131,32 @@ impl Store {
         .fetch_optional(self.pool())
         .await?)
     }
+
+    /// Moves a `ready` vault to `resetting`; the reconciler then deletes and
+    /// recreates its database. Returns `false`, without writing `audit`,
+    /// when the vault is not `ready`.
+    pub async fn request_vault_reset(
+        &self,
+        vault_id: &str,
+        audit: &AuditRecord<'_>,
+    ) -> Result<bool, StoreError> {
+        let mut tx = self.pool().begin().await?;
+        let moved = sqlx::query(
+            "UPDATE vaults SET state = ?, updated_at = ?, retry_count = 0, last_error = NULL \
+             WHERE id = ? AND state = ?",
+        )
+        .bind(VaultState::Resetting.as_str())
+        .bind(now_ms())
+        .bind(vault_id)
+        .bind(VaultState::Ready.as_str())
+        .execute(&mut *tx)
+        .await?
+        .rows_affected()
+            == 1;
+        if moved {
+            audit::append(&mut tx, audit).await?;
+            tx.commit().await?;
+        }
+        Ok(moved)
+    }
 }

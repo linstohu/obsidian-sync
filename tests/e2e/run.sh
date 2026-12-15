@@ -56,13 +56,34 @@ done
 field() { awk -v key="$2" '$1 == key { print $NF }' "$1"; }
 "$obsync" device create "E2E Writer" --vault Notes > "$work/rw.txt"
 "$obsync" device create "E2E Reader" --vault Notes --read-only > "$work/ro.txt"
-for _ in $(seq 1 40); do
-  "$obsync" vault list | grep -q ' ready ' && break
-  sleep 0.5
-done
+"$obsync" vault create Fresh > /dev/null
+"$obsync" device create "E2E Rebuilder" --vault Fresh > "$work/fresh.txt"
+wait_ready() {
+  for _ in $(seq 1 40); do
+    "$obsync" vault list | grep -qE ' (provisioning|resetting) ' || return 0
+    sleep 0.5
+  done
+  echo "vaults did not become ready" >&2
+  return 1
+}
+wait_ready
 
 (cd "$here" && [ -d node_modules ] || npm install --no-audit --no-fund --ignore-scripts > /dev/null)
 node "$here/replicate.js" http://127.0.0.1:18080 \
   "$(field "$work/rw.txt" Database)" \
   "$(field "$work/rw.txt" Username:)" "$(field "$work/rw.txt" Password:)" \
   "$(field "$work/ro.txt" Username:)" "$(field "$work/ro.txt" Password:)"
+node "$here/rebuild.js" http://127.0.0.1:18080 \
+  "$(field "$work/fresh.txt" Database)" \
+  "$(field "$work/fresh.txt" Username:)" "$(field "$work/fresh.txt" Password:)" \
+  "$(field "$work/rw.txt" Database)" \
+  "$(field "$work/rw.txt" Username:)" "$(field "$work/rw.txt" Password:)" \
+  "$(field "$work/ro.txt" Username:)" "$(field "$work/ro.txt" Password:)"
+
+# An administrator resets a vault that holds data.
+"$obsync" vault reset Notes > /dev/null 2>&1 && { echo "FAIL vault reset without --yes accepted"; exit 1; }
+"$obsync" vault reset Notes --yes > /dev/null
+wait_ready
+count="$(curl -fsS -u "$(field "$work/rw.txt" Username:):$(field "$work/rw.txt" Password:)" \
+  "http://127.0.0.1:18080/$(field "$work/rw.txt" Database)" | node -e 'let s="";process.stdin.on("data",d=>s+=d).on("end",()=>console.log(JSON.parse(s).doc_count))')"
+if [ "$count" = 0 ]; then echo "PASS administrator reset empties the vault"; else echo "FAIL administrator reset — doc_count=$count"; exit 1; fi
