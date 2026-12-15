@@ -2,7 +2,7 @@
 
 ## 1. 里程碑
 
-### M1 · 同步打通
+### M1 · 同步打通（已完成，2026-12-15）
 
 - Cargo 工程、配置加载与启动校验、日志
 - 控制存储与迁移、主密钥校验
@@ -12,6 +12,7 @@
 - 同步面：设备认证、授权、数据库绑定、请求范围策略、请求头处理、流式转发、CORS
 - 集成测试：针对真实 CouchDB 的调和器测试；`tests/e2e` 用 LiveSync 所用的 PouchDB 模块经 obsync 完成完整复制（推送、只读拉取、附件、检查点、`_selector` 过滤、长轮询、拒绝路径）
 - **验收**：LiveSync 桌面端与移动端经 obsync 正常同步；CouchDB 没有映射任何端口
+- **验收结果**：参考部署经 HTTPS 反向代理，macOS 桌面端与手机均为 LiveSync 模式：新设备从服务器拉取完整 vault；双向编辑约 5–6 秒到达对端；两端空闲 5 分钟以上后实时同步仍然有效；CouchDB 未映射端口。验收中发现拉取时 `_changes` 带 `revs` 参数被拒，已修复（[04 §4.5](04-sync-plane.md)）
 
 ### M2 · 管理面
 
@@ -44,7 +45,7 @@
 
 | 事项 | 影响 | 里程碑 |
 |---|---|---|
-| LiveSync 实际调用的端点与查询参数全集 | 校准请求范围白名单。已按 LiveSync 源码与 PouchDB 9 端到端测试校准（见 [04 §4.5](04-sync-plane.md)），待真实插件验收 | M1 |
+| LiveSync 实际调用的端点与查询参数全集 | 校准请求范围白名单。已按 LiveSync 源码与 PouchDB 9 端到端测试校准，并经真实插件（桌面端与移动端的拉取、实时同步）验收；验收中补充了 `_changes` 的 `revs`（见 [04 §4.5](04-sync-plane.md)）。以后新出现的被拒参数会以 `unsupported query parameter` 记入日志 | M1 |
 | LiveSync 是否访问 `/`、`/_session`、`/_node/_local/_config`，以及被拒绝时的表现 | 已确认：PouchDB 复制前读取 `GET /`，改为返回最小兼容响应（[04 §4.5](04-sync-plane.md)）；`/_node/_local/_config` 只由可选的配置检查面板访问，继续拒绝；不访问 `/_session` | M1 |
 | LiveSync 对 `401`、`429`、`502`、`503` 与 `Retry-After` 的处理 | 失败预算与熔断的实际体验 | M1 / M4 |
 | LiveSync Setup URI 的编码格式 | 二维码能否直接导入配置；否则只编码连接信息文本 | M3 |
