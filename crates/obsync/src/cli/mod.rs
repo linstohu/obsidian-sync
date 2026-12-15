@@ -15,7 +15,9 @@ use crate::{
     couch::{CouchAdmin, forward::Upstream},
     crypto::{PasswordHasher, random},
     observe, plane, reconcile,
-    service::{device_auth::DeviceAuthenticator, sync_activity::SyncActivity},
+    service::{
+        admin_auth::AdminAuth, device_auth::DeviceAuthenticator, sync_activity::SyncActivity,
+    },
     store::{MasterKeyCheck, MigrationReport, Store},
 };
 
@@ -225,6 +227,7 @@ async fn serve(args: ConfigArgs) -> anyhow::Result<()> {
     tracing::info!(version, "CouchDB is ready");
 
     let master_key = Arc::new(master_key);
+    let couch_for_admin = couch.clone();
     let reconciler = reconcile::Reconciler::new(store.clone(), couch, Arc::clone(&master_key));
     let (mut runner, reconcile_handle) = reconcile::Runner::new(reconciler);
     runner.full_pass().await;
@@ -241,7 +244,12 @@ async fn serve(args: ConfigArgs) -> anyhow::Result<()> {
         server_uuid: plane::sync::server_uuid(&installation_id),
     });
 
-    let admin_state = plane::admin::AdminState::new(&config, store.clone());
+    let admin_state = Arc::new(plane::admin::AdminState::new(
+        &config,
+        store.clone(),
+        AdminAuth::new(store.clone(), PasswordHasher::production(), &config.admin)?,
+        Some(couch_for_admin),
+    ));
 
     // Background tasks stop when `stop` turns true or is dropped.
     let (stop, stopped) = tokio::sync::watch::channel(false);
@@ -259,7 +267,7 @@ async fn serve(args: ConfigArgs) -> anyhow::Result<()> {
     );
 
     let served = bound
-        .serve(&config, sync_state, &admin_state, async move {
+        .serve(&config, sync_state, admin_state, async move {
             shutdown_signal().await;
             let _ = stop.send(true);
         })

@@ -16,8 +16,12 @@ use obsync::{
     config::Config,
     couch::forward::Upstream,
     crypto::MasterKey,
+    crypto::PasswordHasher,
     plane::{Bound, admin::AdminState, sync::SyncState},
-    service::{device_auth::DeviceAuthenticator, sync_activity::SyncActivity},
+    service::{
+        Actor, admin_auth::AdminAuth, admins, device_auth::DeviceAuthenticator,
+        sync_activity::SyncActivity,
+    },
     store::Store,
 };
 use tokio::{
@@ -25,6 +29,8 @@ use tokio::{
     net::TcpStream,
     sync::oneshot,
 };
+
+const OPS_PASSWORD: &str = "violet-harbor-quantum-7x";
 
 const PRIVATE_LOOPBACK: &str = r#"
     access = "private"
@@ -110,11 +116,20 @@ async fn start_with(admin: &str) -> Running {
         max_request_body: config.sync.max_request_body.as_u64(),
         server_uuid: "0".repeat(32),
     });
-    let admin_state = AdminState::new(&config, store);
+    let hasher = PasswordHasher::insecure_fast();
+    // One administrator who must change the password, one who need not.
+    admins::create(&store, &hasher, Actor::Cli, "fresh", None)
+        .await
+        .unwrap();
+    admins::create(&store, &hasher, Actor::Cli, "ops", Some(OPS_PASSWORD))
+        .await
+        .unwrap();
+    let auth = AdminAuth::new(store.clone(), hasher, &config.admin).unwrap();
+    let admin_state = Arc::new(AdminState::new(&config, store, auth, None));
     let (stop, stopped) = oneshot::channel::<()>();
     let task = tokio::spawn(async move {
         bound
-            .serve(&config, state, &admin_state, async {
+            .serve(&config, state, admin_state, async {
                 let _ = stopped.await;
             })
             .await
@@ -273,5 +288,182 @@ async fn admin_refuses_cross_origin_writes() {
         response.contains(r#""code":"origin_mismatch""#),
         "{response}"
     );
+    server.shutdown().await;
+}
+
+/// Sends a JSON request to the admin plane with a same-origin `Origin`.
+async fn admin_call(
+    addr: SocketAddr,
+    method: &str,
+    path: &str,
+    cookie: Option<&str>,
+    body: Option<&str>,
+) -> String {
+    let mut raw = format!(
+        "{method} {path} HTTP/1.1\r\nHost: {addr}\r\nOrigin: http://{addr}\r\nConnection: close\r\n"
+    );
+    if let Some(cookie) = cookie {
+        raw.push_str(&format!("Cookie: obsync_session={cookie}\r\n"));
+    }
+    match body {
+        Some(body) => raw.push_str(&format!(
+            "Content-Type: application/json\r\nContent-Length: {}\r\n\r\n{body}",
+            body.len()
+        )),
+        None => raw.push_str("Content-Length: 0\r\n\r\n"),
+    }
+    request(addr, &raw).await
+}
+
+fn status(response: &str) -> u16 {
+    response[9..12].parse().unwrap()
+}
+
+fn session_cookie(response: &str) -> String {
+    let line = response
+        .lines()
+        .find(|line| {
+            line.to_ascii_lowercase()
+                .starts_with("set-cookie: obsync_session=")
+        })
+        .unwrap_or_else(|| panic!("no session cookie: {response}"));
+    let value = &line["set-cookie: obsync_session=".len()..];
+    value.split(';').next().unwrap().to_owned()
+}
+
+#[tokio::test]
+async fn admin_login_session_and_logout() {
+    let server = start().await;
+    let addr = server.admin;
+    let me = admin_call(addr, "GET", "/api/auth/me", None, None).await;
+    assert_eq!(status(&me), 401, "{me}");
+    assert!(me.contains(r#""code":"unauthenticated""#), "{me}");
+
+    let wrong = admin_call(
+        addr,
+        "POST",
+        "/api/auth/login",
+        None,
+        Some(r#"{"username":"ops","password":"wrong"}"#),
+    )
+    .await;
+    assert_eq!(status(&wrong), 401, "{wrong}");
+    assert!(wrong.contains(r#""code":"invalid_credentials""#), "{wrong}");
+
+    let login = admin_call(
+        addr,
+        "POST",
+        "/api/auth/login",
+        None,
+        Some(&format!(
+            r#"{{"username":"ops","password":"{OPS_PASSWORD}"}}"#
+        )),
+    )
+    .await;
+    assert_eq!(status(&login), 200, "{login}");
+    assert!(login.contains("HttpOnly; SameSite=Strict"), "{login}");
+    let cookie = session_cookie(&login);
+
+    let me = admin_call(addr, "GET", "/api/auth/me", Some(&cookie), None).await;
+    assert_eq!(status(&me), 200, "{me}");
+    assert!(me.contains(r#""username":"ops""#), "{me}");
+    let sessions = admin_call(addr, "GET", "/api/auth/sessions", Some(&cookie), None).await;
+    assert!(sessions.contains(r#""current":true"#), "{sessions}");
+    let lockouts = admin_call(addr, "GET", "/api/security/lockouts", Some(&cookie), None).await;
+    assert_eq!(status(&lockouts), 200, "{lockouts}");
+
+    let logout = admin_call(addr, "POST", "/api/auth/logout", Some(&cookie), None).await;
+    assert_eq!(status(&logout), 204, "{logout}");
+    assert!(logout.contains("Max-Age=0"), "{logout}");
+    let me = admin_call(addr, "GET", "/api/auth/me", Some(&cookie), None).await;
+    assert_eq!(status(&me), 401, "{me}");
+    server.shutdown().await;
+}
+
+#[tokio::test]
+async fn admin_must_change_a_generated_password_first() {
+    let server = start().await;
+    let addr = server.admin;
+    // `fresh` was created with a generated password: give it a known one
+    // and keep the must-change flag, as after a first start.
+    let store = Store::open(&server._dir.path().join("obsync.db"))
+        .await
+        .unwrap()
+        .0;
+    admins::reset_password(
+        &store,
+        &PasswordHasher::insecure_fast(),
+        Actor::Cli,
+        "fresh",
+        Some("amber-lantern-orbit-42"),
+    )
+    .await
+    .unwrap();
+    sqlx::query("UPDATE admins SET must_change_password = 1 WHERE username = 'fresh'")
+        .execute(store.pool())
+        .await
+        .unwrap();
+
+    let login = admin_call(
+        addr,
+        "POST",
+        "/api/auth/login",
+        None,
+        Some(r#"{"username":"fresh","password":"amber-lantern-orbit-42"}"#),
+    )
+    .await;
+    assert_eq!(status(&login), 200, "{login}");
+    assert!(login.contains(r#""must_change_password":true"#), "{login}");
+    let cookie = session_cookie(&login);
+
+    let blocked = admin_call(addr, "GET", "/api/auth/sessions", Some(&cookie), None).await;
+    assert_eq!(status(&blocked), 403, "{blocked}");
+    assert!(
+        blocked.contains(r#""code":"password_change_required""#),
+        "{blocked}"
+    );
+
+    let weak = admin_call(
+        addr,
+        "POST",
+        "/api/auth/password",
+        Some(&cookie),
+        Some(r#"{"current_password":"amber-lantern-orbit-42","new_password":"short"}"#),
+    )
+    .await;
+    assert!(weak.contains(r#""code":"password_too_short""#), "{weak}");
+    let changed = admin_call(
+        addr,
+        "POST",
+        "/api/auth/password",
+        Some(&cookie),
+        Some(r#"{"current_password":"amber-lantern-orbit-42","new_password":"copper-meadow-signal-93"}"#),
+    )
+    .await;
+    assert_eq!(status(&changed), 204, "{changed}");
+    let allowed = admin_call(addr, "GET", "/api/auth/sessions", Some(&cookie), None).await;
+    assert_eq!(status(&allowed), 200, "{allowed}");
+    server.shutdown().await;
+}
+
+#[tokio::test]
+async fn readyz_needs_a_session() {
+    let server = start().await;
+    let anonymous = request(server.admin, &get("/readyz")).await;
+    assert!(anonymous.starts_with("HTTP/1.1 401"), "{anonymous}");
+    let login = admin_call(
+        server.admin,
+        "POST",
+        "/api/auth/login",
+        None,
+        Some(&format!(
+            r#"{{"username":"ops","password":"{OPS_PASSWORD}"}}"#
+        )),
+    )
+    .await;
+    let cookie = session_cookie(&login);
+    let ready = admin_call(server.admin, "GET", "/readyz", Some(&cookie), None).await;
+    assert_eq!(status(&ready), 200, "{ready}");
+    assert!(ready.contains(r#""status":"ready""#), "{ready}");
     server.shutdown().await;
 }

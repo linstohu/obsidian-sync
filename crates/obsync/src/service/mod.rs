@@ -2,6 +2,7 @@
 //! They combine domain rules, crypto and the store, and write audit events.
 //! See `docs/02-architecture.md` §5.
 
+pub mod admin_auth;
 pub mod admins;
 pub mod device_auth;
 pub mod devices;
@@ -67,6 +68,9 @@ pub enum ServiceError {
     MasterKey(#[from] MasterKeyError),
     #[error(transparent)]
     Random(#[from] RandomError),
+    /// A process-internal resource failed (e.g. a blocking task panicked).
+    #[error("{0} is unavailable")]
+    Unavailable(&'static str),
 }
 
 fn new_id() -> String {

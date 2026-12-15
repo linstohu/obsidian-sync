@@ -51,6 +51,11 @@
 | POST | `/api/admins` | 添加管理员（重新验证） |
 | DELETE | `/api/admins/{id}` | 删除管理员（重新验证；不能删除最后一个） |
 
+- 登录、`me` 与重新验证返回当前管理员：`{id, username, must_change_password, session: {id, created_at, reauth_until}}`；`reauth_until` 为空表示重新验证已过期。登录成功同时下发会话 Cookie。
+- 登录失败统一为 `401 invalid_credentials`；来源 IP 被锁定时为 `429 login_locked`，带 `Retry-After` 与 `details.retry_after_seconds`。未登录或会话失效为 `401 unauthenticated`，并清除 Cookie。
+- 会话列表中的 `id` 是会话摘要前 16 字节的十六进制，只用于展示和强制下线，无法据此构造 Cookie。
+- 重新验证与修改密码时输错当前密码，与登录失败一样计入来源 IP 的失败预算。
+
 ### 4.2 概览与事件
 
 | 方法 | 路径 | 说明 |
@@ -112,8 +117,10 @@
 
 | 方法 | 路径 | 说明 |
 |---|---|---|
-| GET | `/api/security/lockouts` | 当前锁定（同步面与管理面） |
+| GET | `/api/security/lockouts` | 当前锁定（同步面与管理面）：`[{key, until, level}]` |
 | DELETE | `/api/security/lockouts/{key}` | 解除锁定 |
+
+锁定的 `key` 形如 `admin_login:<IP>`（管理面登录，M2）；同步面锁定在 M4 加入。锁定只保存在内存中，重启后清零（见 [03 §9](03-security.md)）。
 | GET | `/api/alerts` | 告警列表 |
 | POST | `/api/alerts/{id}/ack` | 确认告警 |
 | GET | `/api/audit` | 审计日志，按时间、操作者、对象、动作过滤 |
@@ -146,7 +153,7 @@
 - 网关启动时，如果控制存储中没有任何管理员，就创建初始管理员，用户名取 `OBSYNC_ADMIN_USERNAME`（默认 `admin`）：
   1. 部署者设定了 `OBSYNC_ADMIN_PASSWORD` 或 `OBSYNC_ADMIN_PASSWORD_FILE`：通过密码策略检查后使用；不满足策略则拒绝启动。
   2. 没有设定：生成一个易输入的强密码，只在首次启动时向标准错误输出显示一次，并把该管理员标记为"首次登录必须修改密码"。
-- 被标记为必须修改密码的管理员登录后，除修改密码与登出外的所有管理 API 都返回 `403 {"error":{"code":"password_change_required"}}`，控制台直接进入修改密码页面。
+- 被标记为必须修改密码的管理员登录后，除修改密码、登出与 `GET /api/auth/me` 外的所有管理 API 都返回 `403 {"error":{"code":"password_change_required"}}`，控制台直接进入修改密码页面。
 - 一旦存在管理员，初始管理员配置在之后的启动中被忽略，日志中给出告警，建议从环境中移除。
 - 创建初始管理员写入审计（`admin.created`，操作者为 `system`），审计中只记录密码来源（生成 / 设定），不记录密码。
 - 忘记密码：在主机上执行 `obsync admin reset-password <用户名>`，同时使该管理员的所有会话失效。

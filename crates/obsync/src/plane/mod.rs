@@ -62,7 +62,7 @@ impl Bound {
         self,
         config: &Config,
         sync_state: Arc<sync::SyncState>,
-        admin_state: &admin::AdminState,
+        admin_state: Arc<admin::AdminState>,
         shutdown: impl Future<Output = ()> + Send + 'static,
     ) -> anyhow::Result<()> {
         let (stop, stopped) = watch::channel(());
@@ -74,7 +74,7 @@ impl Bound {
         .with_graceful_shutdown(wait(stopped.clone()));
         let admin = admin::serve(
             self.admin,
-            admin::router(admin_state),
+            admin::router(Arc::clone(&admin_state)),
             admin_state.guard.clone(),
             stopped,
         );
