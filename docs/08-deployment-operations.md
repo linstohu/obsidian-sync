@@ -143,6 +143,8 @@ obsync 镜像基于 distroless（无 shell），以 uid 65532 运行；`/data` �
 docker compose -f deploy/compose.yaml down -v
 ```
 
+接入过程中的常见问题见 [10 · 常见问题](10-faq.md)。
+
 ### 2.4 平台支持与已知问题
 
 | 平台 | 状态 |
