@@ -115,6 +115,9 @@ const CHANGES_PARAMS: &[&str] = &[
     "heartbeat",
     "include_docs",
     "limit",
+    // Sent by LiveSync when a device fetches everything from the server
+    // ("Reset synchronisation on this device"); CouchDB ignores it.
+    "revs",
     "seq_interval",
     "since",
     "style",
@@ -650,6 +653,13 @@ mod tests {
             Err(Denial::BadRequest(_))
         ));
         assert!(rw("GET", "/{db}/_changes?heartbeat=true&feed=continuous").is_ok());
+        assert!(
+            rw(
+                "GET",
+                "/{db}/_changes?style=all_docs&revs=true&since=0&limit=100"
+            )
+            .is_ok()
+        );
         assert_eq!(
             rw("GET", "/{db}?limit=1"),
             Err(Denial::UnsupportedParameter {

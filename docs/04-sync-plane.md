@@ -72,7 +72,7 @@
 
 ### 4.4 参数与 body 约束
 
-- 每条白名单路由有允许的查询参数集合，出现未知参数返回 `400`。集合按 PouchDB 9 HTTP 适配器实际发送的参数整理，以 `crates/obsync/src/policy/route.rs` 为准。
+- 每条白名单路由有允许的查询参数集合，出现未知参数返回 `400`。集合按 PouchDB 9 HTTP 适配器与 LiveSync 实际发送的参数整理，以 `crates/obsync/src/policy/route.rs` 为准。拒绝时日志记录目标路由与参数名；参数名不在任何白名单中时记为 `other`，不回显客户端提供的名称。
 - `_changes`：`feed` 只能是 `normal`、`longpoll`、`continuous`；`timeout` 与 `heartbeat` 以毫秒为单位（CouchDB 的约定），最大 60000，`heartbeat=true` 视为 60000；`limit` 最大 100000；`filter` 只能是 `_doc_ids` 或 `_selector`（GET 与 POST 相同），不接受 `view`。
 - body 大小上限 `sync.max_request_body`（默认 64 MiB）：先检查 `Content-Length`，转发过程中继续计数，超限立即中断并返回 `413`。
 - `_bulk_docs`：在大小上限内读取 body，只解析每个文档的 `_id`（其余字段跳过、不构造），检查通过后再转发。同一对象中出现重复的 `_id` 键时拒绝（`400`），避免网关与 CouchDB 对 `_id` 的理解不一致。其他请求的 body 不缓冲。
@@ -85,6 +85,7 @@
 
 - PouchDB 每次开始复制前调用 `id()`，读取 `GET /` 中的服务器 `uuid` 来命名检查点；被拒绝时它会退回使用数据库 URL，同步不受影响，但 LiveSync 会把每次 `403` 显示为"the request may have failed ... 403"。因此 obsync 对已认证设备的 `GET /` 直接返回 `{"couchdb":"Welcome","version":"3.5.0","uuid":…,"vendor":{"name":"obsync",…}}`：不转发，不暴露 CouchDB 的真实版本与 UUID；`uuid` 由安装 ID 派生（SHA-256 前 16 字节），重启后不变，检查点因此保持稳定。未认证的 `GET /` 仍为 `401`。
 - 同步所需的请求全部在白名单内：连接测试为 `GET /{db}`；复制使用 `_changes`（含 `_selector` 过滤的 POST）、`_bulk_get`、`_revs_diff`、`_bulk_docs`、`_all_docs`；检查点与里程碑文档写在 `_local/*`。
+- 新设备从服务器拉取（Fetch，或 "Reset synchronisation on this device"）时，LiveSync 发出 `GET /{db}/_changes?…&revs=…`。`revs` 不是 CouchDB `_changes` 的文档化参数，CouchDB 会忽略它，但缺少它时 obsync 返回 `400`，拉取会直接中止，设备上不出现任何文件。因此 `_changes` 的参数白名单包含 `revs`。
 - 以下两个功能会被拒绝，不影响同步：
   - 设置向导中可选的"检查 CouchDB 配置"面板读取 `/_node/_local/_config`（需要 CouchDB 管理员）。服务端配置由调和器负责，面板中显示失败即可。
   - 维护功能"清理未使用的 chunk"会创建 `_design/chunks` 视图并调用 `_purge`。`_purge` 不可逆且影响所有设备，不对设备开放；空间回收由管理面的压缩功能负责。
