@@ -169,6 +169,11 @@ impl AdminAuth {
         })
     }
 
+    /// The hasher for new administrator passwords.
+    pub fn hasher(&self) -> &PasswordHasher {
+        &self.hasher
+    }
+
     fn budget(&self) -> MutexGuard<'_, Budget> {
         // The budget holds no invariants a panic could break.
         self.budget.lock().unwrap_or_else(PoisonError::into_inner)

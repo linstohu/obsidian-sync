@@ -6,7 +6,7 @@ use super::{Actor, ServiceError, new_id};
 use crate::{
     crypto::{PasswordHasher, random},
     domain::admin,
-    store::{AdminRow, NewAdmin, Store},
+    store::{AdminDeletion, AdminRow, NewAdmin, Store},
 };
 
 /// A password chosen by a person, or `None` to generate one.
@@ -106,6 +106,41 @@ pub async fn list(store: &Store) -> Result<Vec<AdminRow>, ServiceError> {
     Ok(store.list_admins().await?)
 }
 
+pub async fn get(store: &Store, id: &str) -> Result<AdminRow, ServiceError> {
+    store
+        .admin(id)
+        .await?
+        .ok_or_else(|| ServiceError::NotFound("administrator".to_owned()))
+}
+
+/// Deletes another administrator; never the last one, never oneself.
+pub async fn delete(
+    store: &Store,
+    actor: Actor<'_>,
+    id: &str,
+    requested_by: Option<&str>,
+) -> Result<(), ServiceError> {
+    if requested_by == Some(id) {
+        return Err(ServiceError::Refused {
+            code: "cannot_delete_self",
+            message: "administrators cannot delete themselves".to_owned(),
+        });
+    }
+    let admin = get(store, id).await?;
+    let audit = actor
+        .audit("admin.deleted")
+        .target("admin", id)
+        .detail(serde_json::json!({ "username": admin.username }));
+    match store.delete_admin(id, &audit).await? {
+        AdminDeletion::Deleted => Ok(()),
+        AdminDeletion::NotFound => Err(ServiceError::NotFound("administrator".to_owned())),
+        AdminDeletion::LastAdmin => Err(ServiceError::Refused {
+            code: "last_admin",
+            message: "the last administrator cannot be deleted".to_owned(),
+        }),
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -142,6 +177,39 @@ mod tests {
             )
             .await,
             Err(ServiceError::AdminRule(_))
+        ));
+    }
+
+    #[tokio::test]
+    async fn delete_keeps_the_last_admin_and_refuses_self() {
+        let (_dir, store) = store().await;
+        let hasher = PasswordHasher::insecure_fast();
+        let a = create(&store, &hasher, Actor::Cli, "a1", None)
+            .await
+            .unwrap();
+        let b = create(&store, &hasher, Actor::Cli, "b1", None)
+            .await
+            .unwrap();
+        assert!(matches!(
+            delete(&store, Actor::Cli, &a.admin_id, Some(&a.admin_id)).await,
+            Err(ServiceError::Refused {
+                code: "cannot_delete_self",
+                ..
+            })
+        ));
+        delete(&store, Actor::Cli, &b.admin_id, Some(&a.admin_id))
+            .await
+            .unwrap();
+        assert!(matches!(
+            delete(&store, Actor::Cli, &a.admin_id, None).await,
+            Err(ServiceError::Refused {
+                code: "last_admin",
+                ..
+            })
+        ));
+        assert!(matches!(
+            delete(&store, Actor::Cli, "missing", None).await,
+            Err(ServiceError::NotFound(_))
         ));
     }
 

@@ -47,7 +47,7 @@ impl Store {
     }
 }
 
-#[derive(Debug, Clone, sqlx::FromRow)]
+#[derive(Debug, Clone, sqlx::FromRow, serde::Serialize)]
 pub struct AdminRow {
     pub id: String,
     pub username: String,
@@ -105,5 +105,55 @@ impl Store {
         audit::append(&mut tx, audit_record).await?;
         tx.commit().await?;
         Ok(())
+    }
+}
+
+/// Outcome of [`Store::delete_admin`].
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum AdminDeletion {
+    Deleted,
+    NotFound,
+    LastAdmin,
+}
+
+impl Store {
+    pub async fn admin(&self, id: &str) -> Result<Option<AdminRow>, StoreError> {
+        Ok(sqlx::query_as(
+            "SELECT id, username, must_change_password, created_at, last_login_at \
+             FROM admins WHERE id = ?",
+        )
+        .bind(id)
+        .fetch_optional(self.pool())
+        .await?)
+    }
+
+    /// Deletes an administrator (and, by cascade, their sessions) unless it
+    /// is the last one.
+    pub async fn delete_admin(
+        &self,
+        id: &str,
+        audit_record: &AuditRecord<'_>,
+    ) -> Result<AdminDeletion, StoreError> {
+        let mut tx = self.pool().begin().await?;
+        let count: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM admins")
+            .fetch_one(&mut *tx)
+            .await?;
+        let exists: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM admins WHERE id = ?")
+            .bind(id)
+            .fetch_one(&mut *tx)
+            .await?;
+        if exists == 0 {
+            return Ok(AdminDeletion::NotFound);
+        }
+        if count <= 1 {
+            return Ok(AdminDeletion::LastAdmin);
+        }
+        sqlx::query("DELETE FROM admins WHERE id = ?")
+            .bind(id)
+            .execute(&mut *tx)
+            .await?;
+        audit::append(&mut tx, audit_record).await?;
+        tx.commit().await?;
+        Ok(AdminDeletion::Deleted)
     }
 }

@@ -235,10 +235,10 @@ async fn serve(args: ConfigArgs) -> anyhow::Result<()> {
     let activity = SyncActivity::new(store.clone());
     let sync_state = Arc::new(plane::sync::SyncState {
         store: store.clone(),
-        auth: DeviceAuthenticator::new(store.clone(), master_key)?,
+        auth: DeviceAuthenticator::new(store.clone(), Arc::clone(&master_key))?,
         upstream: Upstream::new(&config.couchdb.url),
         activity: Arc::clone(&activity),
-        reconcile: Some(reconcile_handle),
+        reconcile: Some(reconcile_handle.clone()),
         trusted_proxies: config.sync.trusted_proxies.clone(),
         max_request_body: config.sync.max_request_body.as_u64(),
         server_uuid: plane::sync::server_uuid(&installation_id),
@@ -248,7 +248,11 @@ async fn serve(args: ConfigArgs) -> anyhow::Result<()> {
         &config,
         store.clone(),
         AdminAuth::new(store.clone(), PasswordHasher::production(), &config.admin)?,
-        Some(couch_for_admin),
+        plane::admin::AdminRuntime {
+            couch: Some(couch_for_admin),
+            master_key,
+            reconcile: Some(reconcile_handle),
+        },
     ));
 
     // Background tasks stop when `stop` turns true or is dropped.

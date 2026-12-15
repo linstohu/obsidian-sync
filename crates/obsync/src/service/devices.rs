@@ -3,14 +3,18 @@
 use url::Url;
 use zeroize::Zeroizing;
 
-use super::{Actor, ServiceError, new_id, vaults};
+use super::{Actor, Page, ServiceError, fetch_size, new_id, vaults};
 use crate::{
     crypto::token,
     domain::{
-        self,
+        self, Status,
         device::{self, Access, Platform},
+        vault::VaultState,
     },
-    store::{DeviceSummary, NewDevice, Store},
+    store::{
+        DeviceChanges, DeviceConnectionRow, DeviceFilter, DeviceSummary, NewDevice, Store, UserRow,
+        VaultRow,
+    },
 };
 
 /// What a person enters in Self-hosted LiveSync. Shown exactly once.
@@ -56,6 +60,58 @@ pub async fn create(
     request: &NewDeviceRequest<'_>,
 ) -> Result<IssuedDevice, ServiceError> {
     let (user, vault) = vaults::resolve(store, request.user_name, request.vault_name).await?;
+    let spec = DeviceSpec {
+        name: request.name,
+        platform: request.platform,
+        access: request.access,
+        login: request.login,
+    };
+    issue(store, actor, public_url, user, vault, &spec).await
+}
+
+/// What a new device should look like.
+#[derive(Debug, Clone)]
+pub struct DeviceSpec<'a> {
+    pub name: &'a str,
+    pub platform: Option<Platform>,
+    pub access: Access,
+    /// `None` derives a login from the user and device names.
+    pub login: Option<&'a str>,
+}
+
+/// Adds a device to the vault with ID `vault_id`.
+pub async fn create_in_vault(
+    store: &Store,
+    actor: Actor<'_>,
+    public_url: &Url,
+    vault_id: &str,
+    spec: &DeviceSpec<'_>,
+) -> Result<IssuedDevice, ServiceError> {
+    let vault = store
+        .find_vault_by_id(vault_id)
+        .await?
+        .ok_or_else(|| ServiceError::NotFound("vault".to_owned()))?;
+    if VaultState::parse(&vault.state) == Some(VaultState::Deleting) {
+        return Err(ServiceError::Refused {
+            code: "vault_state",
+            message: format!("vault `{}` is being deleted", vault.name),
+        });
+    }
+    let user = store
+        .find_user_by_id(&vault.user_id)
+        .await?
+        .ok_or_else(|| ServiceError::NotFound("user".to_owned()))?;
+    issue(store, actor, public_url, user, vault, spec).await
+}
+
+async fn issue(
+    store: &Store,
+    actor: Actor<'_>,
+    public_url: &Url,
+    user: UserRow,
+    vault: VaultRow,
+    request: &DeviceSpec<'_>,
+) -> Result<IssuedDevice, ServiceError> {
     let name = domain::display_text("device name", request.name)?;
     let login = match request.login {
         Some(login) => {
@@ -136,6 +192,29 @@ pub async fn rotate_token(
         .find_device_connection(login)
         .await?
         .ok_or_else(|| ServiceError::NotFound(format!("device `{login}`")))?;
+    rotate(store, actor, public_url, device).await
+}
+
+/// [`rotate_token`] by device ID.
+pub async fn rotate_token_by_id(
+    store: &Store,
+    actor: Actor<'_>,
+    public_url: &Url,
+    id: &str,
+) -> Result<IssuedDevice, ServiceError> {
+    let device = store
+        .find_device_connection_by_id(id)
+        .await?
+        .ok_or_else(|| ServiceError::NotFound("device".to_owned()))?;
+    rotate(store, actor, public_url, device).await
+}
+
+async fn rotate(
+    store: &Store,
+    actor: Actor<'_>,
+    public_url: &Url,
+    device: DeviceConnectionRow,
+) -> Result<IssuedDevice, ServiceError> {
     let token = token::generate_token()?;
     store
         .update_device_token(
@@ -163,6 +242,76 @@ pub async fn rotate_token(
 
 pub async fn list(store: &Store) -> Result<Vec<DeviceSummary>, ServiceError> {
     Ok(store.list_devices().await?)
+}
+
+pub async fn page(
+    store: &Store,
+    filter: &DeviceFilter<'_>,
+    cursor: Option<&str>,
+    limit: Option<i64>,
+) -> Result<Page<DeviceSummary>, ServiceError> {
+    let fetched = fetch_size(limit);
+    let rows = store.devices_page(filter, cursor, fetched).await?;
+    Ok(Page::from_rows(rows, fetched, |d| &d.id))
+}
+
+pub async fn get(store: &Store, id: &str) -> Result<DeviceSummary, ServiceError> {
+    store
+        .device(id)
+        .await?
+        .ok_or_else(|| ServiceError::NotFound("device".to_owned()))
+}
+
+/// Requested changes to a device; `None` leaves a field as it is.
+#[derive(Debug, Clone, Default)]
+pub struct DeviceUpdate<'a> {
+    pub name: Option<&'a str>,
+    pub access: Option<Access>,
+    pub status: Option<Status>,
+}
+
+/// Renames a device, changes its access level, disables or enables it.
+/// Every change applies to the device's next request.
+pub async fn update(
+    store: &Store,
+    actor: Actor<'_>,
+    id: &str,
+    update: &DeviceUpdate<'_>,
+) -> Result<DeviceSummary, ServiceError> {
+    let name = update
+        .name
+        .map(|name| domain::display_text("name", name))
+        .transpose()?;
+    let changes = DeviceChanges {
+        name: name.as_deref(),
+        access: update.access.map(Access::as_str),
+        status: update.status.map(Status::as_str),
+    };
+    let audit = actor
+        .audit("device.updated")
+        .target("device", id)
+        .detail(serde_json::json!({
+            "name": changes.name,
+            "access": changes.access,
+            "status": changes.status,
+        }));
+    if !store.update_device(id, &changes, &audit).await? {
+        return Err(ServiceError::NotFound("device".to_owned()));
+    }
+    get(store, id).await
+}
+
+/// Deletes a device; its token stops working at once.
+pub async fn delete(store: &Store, actor: Actor<'_>, id: &str) -> Result<(), ServiceError> {
+    let device = get(store, id).await?;
+    let audit = actor
+        .audit("device.deleted")
+        .target("device", id)
+        .detail(serde_json::json!({ "login": device.login, "vault": device.vault_name }));
+    if !store.delete_device(id, &audit).await? {
+        return Err(ServiceError::NotFound("device".to_owned()));
+    }
+    Ok(())
 }
 
 #[cfg(test)]
@@ -267,6 +416,79 @@ mod tests {
         );
         assert!(matches!(
             rotate_token(&store, Actor::Cli, &url, "nobody").await,
+            Err(ServiceError::NotFound(_))
+        ));
+    }
+
+    #[tokio::test]
+    async fn update_filter_and_delete() {
+        let (_dir, store, url) = fixture().await;
+        let vault_id: String = sqlx::query_scalar("SELECT id FROM vaults")
+            .fetch_one(store.pool())
+            .await
+            .unwrap();
+        let spec = |name| DeviceSpec {
+            name,
+            platform: None,
+            access: Access::ReadWrite,
+            login: None,
+        };
+        let a = create_in_vault(&store, Actor::Cli, &url, &vault_id, &spec("Mac"))
+            .await
+            .unwrap();
+        let b = create_in_vault(&store, Actor::Cli, &url, &vault_id, &spec("Phone"))
+            .await
+            .unwrap();
+
+        let updated = update(
+            &store,
+            Actor::Cli,
+            &a.device_id,
+            &DeviceUpdate {
+                name: Some("Work Mac"),
+                access: Some(Access::ReadOnly),
+                status: Some(Status::Disabled),
+            },
+        )
+        .await
+        .unwrap();
+        assert_eq!(
+            (
+                updated.name.as_str(),
+                updated.access.as_str(),
+                updated.status.as_str()
+            ),
+            ("Work Mac", "read_only", "disabled")
+        );
+
+        let disabled = DeviceFilter {
+            status: Some("disabled"),
+            ..DeviceFilter::default()
+        };
+        let listed = page(&store, &disabled, None, None).await.unwrap();
+        assert_eq!(listed.items.len(), 1);
+        let offline = DeviceFilter {
+            online: Some(false),
+            online_since: 1,
+            ..DeviceFilter::default()
+        };
+        assert_eq!(
+            page(&store, &offline, None, None)
+                .await
+                .unwrap()
+                .items
+                .len(),
+            2
+        );
+
+        let rotated = rotate_token_by_id(&store, Actor::Cli, &url, &b.device_id)
+            .await
+            .unwrap();
+        assert_ne!(*rotated.connection.password, *b.connection.password);
+
+        delete(&store, Actor::Cli, &b.device_id).await.unwrap();
+        assert!(matches!(
+            get(&store, &b.device_id).await,
             Err(ServiceError::NotFound(_))
         ));
     }

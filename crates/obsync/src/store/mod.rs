@@ -24,15 +24,18 @@ mod sessions;
 mod users;
 mod vaults;
 
-pub use admins::{AdminRow, NewAdmin};
+pub use admins::{AdminDeletion, AdminRow, NewAdmin};
 pub use alerts::{NewAlert, Severity};
 pub use audit::{ActorKind, AuditRecord};
-pub use devices::{DeviceConnectionRow, DeviceCredentialRow, DeviceSeen, DeviceSummary, NewDevice};
+pub use devices::{
+    DeviceChanges, DeviceConnectionRow, DeviceCredentialRow, DeviceFilter, DeviceSeen,
+    DeviceSummary, NewDevice,
+};
 pub use reconcile::VaultTarget;
 pub use sessions::{
     AdminCredentials, LoginRecorded, NewSession, SessionDigest, SessionListing, SessionRow,
 };
-pub use users::{NewUser, UserRow, UserSummary};
+pub use users::{NewUser, UserChanges, UserDeletion, UserRow, UserSummary};
 pub use vaults::{NewStorageAccount, NewVault, StorageAccountRow, VaultRow, VaultSummary};
 
 static MIGRATOR: Migrator = sqlx::migrate!("./migrations");

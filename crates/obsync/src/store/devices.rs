@@ -15,18 +15,59 @@ pub struct NewDevice<'a> {
     pub access: &'a str,
 }
 
-#[derive(Debug, Clone, sqlx::FromRow)]
+#[derive(Debug, Clone, sqlx::FromRow, serde::Serialize)]
 pub struct DeviceSummary {
     pub id: String,
+    pub user_id: String,
     pub user_name: String,
+    pub vault_id: String,
     pub vault_name: String,
     pub name: String,
     pub platform: Option<String>,
     pub login: String,
     pub access: String,
     pub status: String,
+    pub created_at: i64,
+    pub token_rotated_at: i64,
+    pub first_seen_at: Option<i64>,
     pub last_seen_at: Option<i64>,
     pub last_ip: Option<String>,
+    pub last_user_agent: Option<String>,
+}
+
+/// `SELECT … FROM devices d JOIN vaults v JOIN users u` for
+/// [`DeviceSummary`], followed by `$tail`.
+macro_rules! device_summary {
+    ($tail:literal) => {
+        concat!(
+            "SELECT d.id, u.id AS user_id, u.name AS user_name, v.id AS vault_id, \
+             v.name AS vault_name, d.name, d.platform, d.login, d.access, d.status, \
+             d.created_at, d.token_rotated_at, d.first_seen_at, d.last_seen_at, d.last_ip, \
+             d.last_user_agent \
+             FROM devices d JOIN vaults v ON v.id = d.vault_id JOIN users u ON u.id = v.user_id ",
+            $tail
+        )
+    };
+}
+
+/// Filters for [`Store::devices_page`]; `None` matches everything.
+#[derive(Debug, Clone, Default)]
+pub struct DeviceFilter<'a> {
+    pub user_id: Option<&'a str>,
+    pub vault_id: Option<&'a str>,
+    pub status: Option<&'a str>,
+    /// Seen at or after this time (`Some(true)` online) or not
+    /// (`Some(false)`), relative to `online_since`.
+    pub online: Option<bool>,
+    pub online_since: i64,
+}
+
+/// Fields of a device to change; `None` leaves a field as it is.
+#[derive(Debug, Clone, Default)]
+pub struct DeviceChanges<'a> {
+    pub name: Option<&'a str>,
+    pub access: Option<&'a str>,
+    pub status: Option<&'a str>,
 }
 
 /// A device together with what its connection info needs.
@@ -119,16 +160,112 @@ impl Store {
     }
 
     pub async fn list_devices(&self) -> Result<Vec<DeviceSummary>, StoreError> {
+        Ok(
+            sqlx::query_as(device_summary!("ORDER BY u.name, v.name, d.login"))
+                .fetch_all(self.pool())
+                .await?,
+        )
+    }
+
+    /// Devices in creation order after `after`, filtered.
+    pub async fn devices_page(
+        &self,
+        filter: &DeviceFilter<'_>,
+        after: Option<&str>,
+        limit: i64,
+    ) -> Result<Vec<DeviceSummary>, StoreError> {
+        Ok(sqlx::query_as(device_summary!(
+            "WHERE (? IS NULL OR u.id = ?) AND (? IS NULL OR v.id = ?) \
+               AND (? IS NULL OR d.status = ?) \
+               AND (? IS NULL OR (COALESCE(d.last_seen_at, 0) >= ?) = ?) \
+               AND (? IS NULL OR d.id > ?) \
+             ORDER BY d.id LIMIT ?"
+        ))
+        .bind(filter.user_id)
+        .bind(filter.user_id)
+        .bind(filter.vault_id)
+        .bind(filter.vault_id)
+        .bind(filter.status)
+        .bind(filter.status)
+        .bind(filter.online)
+        .bind(filter.online_since)
+        .bind(filter.online)
+        .bind(after)
+        .bind(after)
+        .bind(limit)
+        .fetch_all(self.pool())
+        .await?)
+    }
+
+    pub async fn device(&self, id: &str) -> Result<Option<DeviceSummary>, StoreError> {
+        Ok(sqlx::query_as(device_summary!("WHERE d.id = ?"))
+            .bind(id)
+            .fetch_optional(self.pool())
+            .await?)
+    }
+
+    pub async fn find_device_connection_by_id(
+        &self,
+        id: &str,
+    ) -> Result<Option<DeviceConnectionRow>, StoreError> {
         Ok(sqlx::query_as(
-            "SELECT d.id, u.name AS user_name, v.name AS vault_name, d.name, d.platform, \
-                    d.login, d.access, d.status, d.last_seen_at, d.last_ip \
+            "SELECT d.id, d.login, u.name AS user_name, v.name AS vault_name, v.couch_db, \
+                    v.state AS vault_state \
              FROM devices d \
              JOIN vaults v ON v.id = d.vault_id \
              JOIN users u ON u.id = v.user_id \
-             ORDER BY u.name, v.name, d.login",
+             WHERE d.id = ?",
         )
-        .fetch_all(self.pool())
+        .bind(id)
+        .fetch_optional(self.pool())
         .await?)
+    }
+
+    /// Applies `changes`; returns `false` when the device does not exist.
+    pub async fn update_device(
+        &self,
+        id: &str,
+        changes: &DeviceChanges<'_>,
+        audit_record: &AuditRecord<'_>,
+    ) -> Result<bool, StoreError> {
+        let mut tx = self.pool().begin().await?;
+        let updated = sqlx::query(
+            "UPDATE devices SET name = COALESCE(?, name), access = COALESCE(?, access), \
+             status = COALESCE(?, status) WHERE id = ?",
+        )
+        .bind(changes.name)
+        .bind(changes.access)
+        .bind(changes.status)
+        .bind(id)
+        .execute(&mut *tx)
+        .await?
+        .rows_affected()
+            == 1;
+        if updated {
+            audit::append(&mut tx, audit_record).await?;
+            tx.commit().await?;
+        }
+        Ok(updated)
+    }
+
+    /// Deletes a device; its credentials stop working at once.
+    pub async fn delete_device(
+        &self,
+        id: &str,
+        audit_record: &AuditRecord<'_>,
+    ) -> Result<bool, StoreError> {
+        let mut tx = self.pool().begin().await?;
+        let deleted = sqlx::query("DELETE FROM devices WHERE id = ?")
+            .bind(id)
+            .execute(&mut *tx)
+            .await?
+            .rows_affected()
+            == 1;
+        if deleted {
+            audit::append(&mut tx, audit_record).await?;
+            tx.commit().await?;
+        }
+        Ok(deleted)
     }
 }
 

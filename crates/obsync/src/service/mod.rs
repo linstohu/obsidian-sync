@@ -60,6 +60,9 @@ pub enum ServiceError {
     /// The target exists but its current state does not allow the change.
     #[error("{0}")]
     Conflict(String),
+    /// A rule refuses the change; `code` is stable for the console.
+    #[error("{message}")]
+    Refused { code: &'static str, message: String },
     #[error(transparent)]
     Store(#[from] StoreError),
     #[error(transparent)]
@@ -71,6 +74,45 @@ pub enum ServiceError {
     /// A process-internal resource failed (e.g. a blocking task panicked).
     #[error("{0} is unavailable")]
     Unavailable(&'static str),
+}
+
+/// Default and largest page size of list endpoints.
+pub const DEFAULT_PAGE_SIZE: i64 = 50;
+pub const MAX_PAGE_SIZE: i64 = 200;
+
+/// One page of a list in creation order; `next_cursor` continues it.
+#[derive(Debug, Clone, serde::Serialize)]
+pub struct Page<T> {
+    pub items: Vec<T>,
+    pub next_cursor: Option<String>,
+}
+
+/// Page size to request from the store: one more than shown, to learn
+/// whether another page exists.
+pub fn fetch_size(limit: Option<i64>) -> i64 {
+    limit.unwrap_or(DEFAULT_PAGE_SIZE).clamp(1, MAX_PAGE_SIZE) + 1
+}
+
+impl<T> Page<T> {
+    /// Builds a page from rows fetched with [`fetch_size`].
+    pub fn from_rows(mut rows: Vec<T>, fetched: i64, id: impl Fn(&T) -> &str) -> Self {
+        let shown = usize::try_from(fetched - 1).unwrap_or(0);
+        let next_cursor = (rows.len() > shown).then(|| {
+            rows.truncate(shown);
+            rows.last().map(|row| id(row).to_owned())
+        });
+        Self {
+            items: rows,
+            next_cursor: next_cursor.flatten(),
+        }
+    }
+
+    pub fn map<U>(self, f: impl FnMut(T) -> U) -> Page<U> {
+        Page {
+            items: self.items.into_iter().map(f).collect(),
+            next_cursor: self.next_cursor,
+        }
+    }
 }
 
 fn new_id() -> String {

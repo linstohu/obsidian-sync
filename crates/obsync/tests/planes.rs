@@ -17,7 +17,11 @@ use obsync::{
     couch::forward::Upstream,
     crypto::MasterKey,
     crypto::PasswordHasher,
-    plane::{Bound, admin::AdminState, sync::SyncState},
+    plane::{
+        Bound,
+        admin::{AdminRuntime, AdminState},
+        sync::SyncState,
+    },
     service::{
         Actor, admin_auth::AdminAuth, admins, device_auth::DeviceAuthenticator,
         sync_activity::SyncActivity,
@@ -125,7 +129,16 @@ async fn start_with(admin: &str) -> Running {
         .await
         .unwrap();
     let auth = AdminAuth::new(store.clone(), hasher, &config.admin).unwrap();
-    let admin_state = Arc::new(AdminState::new(&config, store, auth, None));
+    let admin_state = Arc::new(AdminState::new(
+        &config,
+        store,
+        auth,
+        AdminRuntime {
+            couch: None,
+            master_key: Arc::new(MasterKey::generate().0),
+            reconcile: None,
+        },
+    ));
     let (stop, stopped) = oneshot::channel::<()>();
     let task = tokio::spawn(async move {
         bound
@@ -465,5 +478,232 @@ async fn readyz_needs_a_session() {
     let ready = admin_call(server.admin, "GET", "/readyz", Some(&cookie), None).await;
     assert_eq!(status(&ready), 200, "{ready}");
     assert!(ready.contains(r#""status":"ready""#), "{ready}");
+    server.shutdown().await;
+}
+
+/// Extracts the string value of `"key":"…"` from a JSON response.
+fn json_field(response: &str, key: &str) -> String {
+    let body = &response[response.find("\r\n\r\n").unwrap() + 4..];
+    let value: serde_json::Value = serde_json::from_str(body).unwrap();
+    fn find(value: &serde_json::Value, key: &str) -> Option<String> {
+        match value {
+            serde_json::Value::Object(map) => map
+                .get(key)
+                .and_then(|v| v.as_str().map(str::to_owned))
+                .or_else(|| map.values().find_map(|v| find(v, key))),
+            serde_json::Value::Array(items) => items.iter().find_map(|v| find(v, key)),
+            _ => None,
+        }
+    }
+    find(&value, key).unwrap_or_else(|| panic!("no {key} in {body}"))
+}
+
+async fn login_ops(addr: SocketAddr) -> String {
+    let login = admin_call(
+        addr,
+        "POST",
+        "/api/auth/login",
+        None,
+        Some(&format!(
+            r#"{{"username":"ops","password":"{OPS_PASSWORD}"}}"#
+        )),
+    )
+    .await;
+    assert_eq!(status(&login), 200, "{login}");
+    session_cookie(&login)
+}
+
+#[tokio::test]
+async fn admin_manages_users_vaults_and_devices() {
+    let server = start().await;
+    let addr = server.admin;
+    let cookie = login_ops(addr).await;
+    let call = |method: &'static str, path: String, body: Option<String>| {
+        let cookie = cookie.clone();
+        async move { admin_call(addr, method, &path, Some(&cookie), body.as_deref()).await }
+    };
+
+    let user = call(
+        "POST",
+        "/api/users".into(),
+        Some(r#"{"name":"alice","note":"phone + mac"}"#.into()),
+    )
+    .await;
+    assert_eq!(status(&user), 201, "{user}");
+    let user_id = json_field(&user, "id");
+    let duplicate = call(
+        "POST",
+        "/api/users".into(),
+        Some(r#"{"name":"alice"}"#.into()),
+    )
+    .await;
+    assert_eq!(status(&duplicate), 409, "{duplicate}");
+    assert!(
+        duplicate.contains(r#""code":"already_exists""#),
+        "{duplicate}"
+    );
+
+    let vault = call(
+        "POST",
+        "/api/vaults".into(),
+        Some(format!(r#"{{"user_id":"{user_id}","name":"Notes"}}"#)),
+    )
+    .await;
+    assert_eq!(status(&vault), 202, "{vault}");
+    assert!(vault.contains(r#""state":"provisioning""#), "{vault}");
+    let vault_id = json_field(&vault, "id");
+
+    let device = call(
+        "POST",
+        "/api/devices".into(),
+        Some(format!(
+            r#"{{"vault_id":"{vault_id}","name":"My iPhone","platform":"iphone"}}"#
+        )),
+    )
+    .await;
+    assert_eq!(status(&device), 201, "{device}");
+    assert!(
+        device.contains("cache-control: no-store") || device.contains("Cache-Control: no-store"),
+        "{device}"
+    );
+    assert_eq!(
+        json_field(&device, "server_url"),
+        "https://sync.example.com"
+    );
+    assert_eq!(json_field(&device, "username"), "alice-my-iphone");
+    assert!(json_field(&device, "password").starts_with("obs_"));
+    let device_id = json_field(&device, "id");
+
+    // The token is never shown again.
+    let shown = call("GET", format!("/api/devices/{device_id}"), None).await;
+    assert_eq!(status(&shown), 200, "{shown}");
+    assert!(!shown.contains("obs_"), "{shown}");
+    assert!(shown.contains(r#""online":false"#), "{shown}");
+
+    let patched = call(
+        "PATCH",
+        format!("/api/devices/{device_id}"),
+        Some(r#"{"access":"read_only","status":"disabled"}"#.into()),
+    )
+    .await;
+    assert!(patched.contains(r#""access":"read_only""#), "{patched}");
+    let filtered = call(
+        "GET",
+        format!("/api/devices?vault_id={vault_id}&status=disabled"),
+        None,
+    )
+    .await;
+    assert!(filtered.contains(&device_id), "{filtered}");
+    let bad_query = call("GET", "/api/devices?status=gone".into(), None).await;
+    assert_eq!(status(&bad_query), 400, "{bad_query}");
+
+    let rotated = call(
+        "POST",
+        format!("/api/devices/{device_id}/rotate-token"),
+        None,
+    )
+    .await;
+    assert_eq!(status(&rotated), 200, "{rotated}");
+    assert!(json_field(&rotated, "password").starts_with("obs_"));
+
+    // A user with vaults cannot be deleted.
+    let refused = call("DELETE", format!("/api/users/{user_id}"), None).await;
+    assert!(refused.contains(r#""code":"user_has_vaults""#), "{refused}");
+
+    // Deleting a vault needs its name and a recent password.
+    let wrong_name = call(
+        "DELETE",
+        format!("/api/vaults/{vault_id}"),
+        Some(r#"{"confirm_name":"Work"}"#.into()),
+    )
+    .await;
+    assert_eq!(status(&wrong_name), 400, "{wrong_name}");
+    let store = Store::open(&server._dir.path().join("obsync.db"))
+        .await
+        .unwrap()
+        .0;
+    sqlx::query("UPDATE admin_sessions SET reauth_at = 0")
+        .execute(store.pool())
+        .await
+        .unwrap();
+    let stale = call(
+        "DELETE",
+        format!("/api/vaults/{vault_id}"),
+        Some(r#"{"confirm_name":"Notes"}"#.into()),
+    )
+    .await;
+    assert!(stale.contains(r#""code":"reauth_required""#), "{stale}");
+    let reauth = call(
+        "POST",
+        "/api/auth/reauth".into(),
+        Some(format!(r#"{{"password":"{OPS_PASSWORD}"}}"#)),
+    )
+    .await;
+    assert_eq!(status(&reauth), 200, "{reauth}");
+    let deleting = call(
+        "DELETE",
+        format!("/api/vaults/{vault_id}"),
+        Some(r#"{"confirm_name":"Notes"}"#.into()),
+    )
+    .await;
+    assert_eq!(status(&deleting), 202, "{deleting}");
+    assert!(deleting.contains(r#""state":"deleting""#), "{deleting}");
+
+    let actions: Vec<String> = sqlx::query_scalar(
+        "SELECT action FROM audit_events WHERE actor_kind = 'admin' ORDER BY ts, id",
+    )
+    .fetch_all(store.pool())
+    .await
+    .unwrap();
+    for expected in [
+        "user.created",
+        "vault.created",
+        "device.created",
+        "device.updated",
+        "device.token_rotated",
+        "vault.delete_requested",
+    ] {
+        assert!(
+            actions.iter().any(|a| a == expected),
+            "{expected}: {actions:?}"
+        );
+    }
+    server.shutdown().await;
+}
+
+#[tokio::test]
+async fn admin_accounts_need_reauth_and_keep_the_last_one() {
+    let server = start().await;
+    let addr = server.admin;
+    let cookie = login_ops(addr).await;
+    let created = admin_call(
+        addr,
+        "POST",
+        "/api/admins",
+        Some(&cookie),
+        Some(r#"{"username":"second"}"#),
+    )
+    .await;
+    assert_eq!(status(&created), 201, "{created}");
+    assert!(json_field(&created, "generated_password").len() >= 20);
+    let me_id = json_field(
+        &admin_call(addr, "GET", "/api/auth/me", Some(&cookie), None).await,
+        "id",
+    );
+    let self_delete = admin_call(
+        addr,
+        "DELETE",
+        &format!("/api/admins/{me_id}"),
+        Some(&cookie),
+        None,
+    )
+    .await;
+    assert!(
+        self_delete.contains(r#""code":"cannot_delete_self""#),
+        "{self_delete}"
+    );
+    let listed = admin_call(addr, "GET", "/api/admins", Some(&cookie), None).await;
+    assert!(listed.contains(r#""username":"second""#), "{listed}");
+    assert!(!listed.contains("password_hash"), "{listed}");
     server.shutdown().await;
 }

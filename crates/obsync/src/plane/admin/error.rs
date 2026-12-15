@@ -150,6 +150,9 @@ impl From<ServiceError> for ApiError {
                 Self::new(StatusCode::CONFLICT, "ambiguous", message)
             }
             ServiceError::Conflict(message) => Self::new(StatusCode::CONFLICT, "conflict", message),
+            ServiceError::Refused { code, message } => {
+                Self::new(StatusCode::CONFLICT, code, message)
+            }
             ServiceError::Store(StoreError::Conflict(what)) => Self::new(
                 StatusCode::CONFLICT,
                 "already_exists",

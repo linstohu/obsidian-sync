@@ -29,15 +29,33 @@ pub struct VaultRow {
     pub created_at: i64,
 }
 
-#[derive(Debug, Clone, sqlx::FromRow)]
+#[derive(Debug, Clone, sqlx::FromRow, serde::Serialize)]
 pub struct VaultSummary {
     pub id: String,
+    pub user_id: String,
     pub user_name: String,
     pub name: String,
     pub couch_db: String,
     pub state: String,
     pub last_error: Option<String>,
+    pub last_reconciled_at: Option<i64>,
+    pub created_at: i64,
+    pub updated_at: i64,
     pub devices: i64,
+}
+
+/// `SELECT … FROM vaults v JOIN users u` for [`VaultSummary`], followed by
+/// `$tail`.
+macro_rules! vault_summary {
+    ($tail:literal) => {
+        concat!(
+            "SELECT v.id, v.user_id, u.name AS user_name, v.name, v.couch_db, v.state, \
+             v.last_error, v.last_reconciled_at, v.created_at, v.updated_at, \
+             (SELECT COUNT(*) FROM devices d WHERE d.vault_id = v.id) AS devices \
+             FROM vaults v JOIN users u ON u.id = v.user_id ",
+            $tail
+        )
+    };
 }
 
 #[derive(Debug, Clone, sqlx::FromRow)]
@@ -108,14 +126,105 @@ impl Store {
     }
 
     pub async fn list_vaults(&self) -> Result<Vec<VaultSummary>, StoreError> {
-        Ok(sqlx::query_as(
-            "SELECT v.id, u.name AS user_name, v.name, v.couch_db, v.state, v.last_error, \
-                    (SELECT COUNT(*) FROM devices d WHERE d.vault_id = v.id) AS devices \
-             FROM vaults v JOIN users u ON u.id = v.user_id \
-             ORDER BY u.name, v.name",
-        )
+        Ok(sqlx::query_as(vault_summary!("ORDER BY u.name, v.name"))
+            .fetch_all(self.pool())
+            .await?)
+    }
+
+    /// Vaults in creation order after `after`, optionally of one user.
+    pub async fn vaults_page(
+        &self,
+        user_id: Option<&str>,
+        after: Option<&str>,
+        limit: i64,
+    ) -> Result<Vec<VaultSummary>, StoreError> {
+        Ok(sqlx::query_as(vault_summary!(
+            "WHERE (? IS NULL OR v.user_id = ?) AND (? IS NULL OR v.id > ?) \
+             ORDER BY v.id LIMIT ?"
+        ))
+        .bind(user_id)
+        .bind(user_id)
+        .bind(after)
+        .bind(after)
+        .bind(limit)
         .fetch_all(self.pool())
         .await?)
+    }
+
+    pub async fn vault(&self, id: &str) -> Result<Option<VaultSummary>, StoreError> {
+        Ok(sqlx::query_as(vault_summary!("WHERE v.id = ?"))
+            .bind(id)
+            .fetch_optional(self.pool())
+            .await?)
+    }
+
+    pub async fn find_vault_by_id(&self, id: &str) -> Result<Option<VaultRow>, StoreError> {
+        Ok(sqlx::query_as(
+            "SELECT id, user_id, name, couch_db, state, created_at FROM vaults WHERE id = ?",
+        )
+        .bind(id)
+        .fetch_optional(self.pool())
+        .await?)
+    }
+
+    /// Renames a vault; returns `false` when it does not exist.
+    pub async fn rename_vault(
+        &self,
+        id: &str,
+        name: &str,
+        audit_record: &AuditRecord<'_>,
+    ) -> Result<bool, StoreError> {
+        let mut tx = self.pool().begin().await?;
+        let updated = sqlx::query("UPDATE vaults SET name = ?, updated_at = ? WHERE id = ?")
+            .bind(name)
+            .bind(now_ms())
+            .bind(id)
+            .execute(&mut *tx)
+            .await
+            .map_err(|error| conflict_or(error, || format!("vault `{name}`")))?
+            .rows_affected()
+            == 1;
+        if updated {
+            audit::append(&mut tx, audit_record).await?;
+            tx.commit().await?;
+        }
+        Ok(updated)
+    }
+
+    /// Moves a vault from one of `from` to `to`, with an audit event.
+    /// Returns `false`, without writing the event, when the vault is in
+    /// none of the `from` states.
+    pub async fn transition_vault(
+        &self,
+        id: &str,
+        from: &[VaultState],
+        to: VaultState,
+        audit_record: &AuditRecord<'_>,
+    ) -> Result<bool, StoreError> {
+        let mut tx = self.pool().begin().await?;
+        let state: Option<String> = sqlx::query_scalar("SELECT state FROM vaults WHERE id = ?")
+            .bind(id)
+            .fetch_optional(&mut *tx)
+            .await?;
+        let allowed = state
+            .as_deref()
+            .and_then(VaultState::parse)
+            .is_some_and(|state| from.contains(&state));
+        if !allowed {
+            return Ok(false);
+        }
+        sqlx::query(
+            "UPDATE vaults SET state = ?, updated_at = ?, retry_count = 0, last_error = NULL \
+             WHERE id = ?",
+        )
+        .bind(to.as_str())
+        .bind(now_ms())
+        .bind(id)
+        .execute(&mut *tx)
+        .await?;
+        audit::append(&mut tx, audit_record).await?;
+        tx.commit().await?;
+        Ok(true)
     }
 
     /// The vault's oldest storage account, used by default for new devices.

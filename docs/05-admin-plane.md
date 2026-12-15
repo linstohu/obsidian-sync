@@ -29,7 +29,10 @@
 
 - 前缀 `/api`，请求与响应均为 JSON。
 - 错误格式：`{"error": {"code": "vault_name_taken", "message": "…", "details": {}}}`；`code` 稳定，供控制台本地化；`message` 固定为英文，只用于排障与命令行。
-- 列表：游标分页（`?cursor=&limit=`），支持过滤参数。
+- 列表：游标分页（`?cursor=&limit=`），支持过滤参数。响应为 `{"items": [...], "next_cursor": "…" | null}`；按创建顺序排列（ID 为 UUIDv7），`next_cursor` 是本页最后一项的 ID；`limit` 默认 50，最大 200。管理员列表不分页。
+- 请求体字段严格校验：未知字段、未知枚举值返回 `400 invalid_body`；查询参数错误返回 `400 invalid_query`；字段内容不合规返回 `400 invalid_field`（`details.field`）。
+- 业务规则拒绝的修改返回 `409`，`code` 说明原因：`already_exists`、`last_admin`、`cannot_delete_self`、`user_has_vaults`、`vault_state`（仓库当前状态不允许该操作）。
+- 需要重新验证的操作：添加与删除管理员、删除用户、重置仓库、删除仓库。
 - 写操作返回完整的最新对象；涉及调和的写操作返回 `202` 与过程状态。
 - 需要重新验证的操作在验证过期时返回 `403 {"error":{"code":"reauth_required"}}`，前端弹出密码框后重试。
 - OpenAPI 规范由网关从代码生成，前端类型由规范生成。
@@ -73,21 +76,29 @@
 | PATCH | `/api/users/{id}` | 修改名称、备注；停用或启用 |
 | DELETE | `/api/users/{id}` | 删除（重新验证；名下不能有仓库） |
 
+用户：`{id, name, display_name, note, status, created_at, updated_at, vaults, devices}`。`PATCH` 接受 `display_name`、`note`（`null` 或空字符串清除）、`status`（`active` / `disabled`）。停用用户后，其所有设备的下一个请求即被拒绝。
+
 ### 4.4 仓库
 
 | 方法 | 路径 | 说明 |
 |---|---|---|
-| GET | `/api/vaults` | 列表（含状态、大小、文档数、最近写入时间、设备数） |
+| GET | `/api/vaults` | 列表（含状态、大小、文档数、设备数），可按 `user_id` 过滤 |
 | POST | `/api/vaults` | 创建，返回 `202` |
 | GET | `/api/vaults/{id}` | 详情与 CouchDB 统计 |
 | PATCH | `/api/vaults/{id}` | 改名；停用或启用 |
-| POST | `/api/vaults/{id}/compact` | 压缩 |
+| POST | `/api/vaults/{id}/compact` | 压缩（M4） |
 | POST | `/api/vaults/{id}/reset` | 重置数据（重新验证），返回 `202` |
 | POST | `/api/vaults/{id}/reconcile` | 立即调和 |
 | DELETE | `/api/vaults/{id}` | 删除（重新验证，需要在请求中带上仓库名确认），返回 `202` |
-| GET | `/api/vaults/{id}/storage-accounts` | 存储账号列表 |
-| POST | `/api/vaults/{id}/storage-accounts` | 新增存储账号 |
-| POST | `/api/vaults/{id}/storage-accounts/{aid}/rotate` | 轮换密码，对设备透明 |
+| GET | `/api/vaults/{id}/storage-accounts` | 存储账号列表（M4） |
+| POST | `/api/vaults/{id}/storage-accounts` | 新增存储账号（M4） |
+| POST | `/api/vaults/{id}/storage-accounts/{aid}/rotate` | 轮换密码，对设备透明（M4） |
+
+仓库：`{id, user_id, user_name, name, couch_db, state, last_error, last_reconciled_at, created_at, updated_at, devices, stats}`。`stats` 取自 CouchDB 的 `GET /{db}`：`{doc_count, doc_del_count, file_size, active_size}`；仓库没有数据库（`provisioning`、`resetting`、`deleting`）或 CouchDB 不可用时为 `null`。CouchDB 不提供"最近写入时间"，控制台用设备的最近活动时间代替。
+
+- 创建：`{user_id, name}`，返回 `202` 与 `provisioning` 状态的仓库，并立即触发调和。
+- `PATCH`：`name` 改名；`state` 为 `disabled` 停用 `ready` 仓库，为 `ready` 启用 `disabled` 仓库。
+- 删除：请求体 `{"confirm_name": "<仓库名>"}`，与仓库名不一致返回 `400 invalid_field`。`provisioning`、`ready`、`disabled` 状态的仓库可以删除；之后由调和器删除数据库与存储账号，再移除仓库与设备记录。
 
 ### 4.5 设备
 
@@ -96,9 +107,14 @@
 | GET | `/api/devices` | 列表，可按用户、仓库、状态、在线情况过滤 |
 | POST | `/api/devices` | 创建；响应中**一次性**包含连接信息与 token |
 | GET | `/api/devices/{id}` | 详情（不含 token） |
-| PATCH | `/api/devices/{id}` | 改名、修改访问级别、更换存储账号、停用或启用 |
+| PATCH | `/api/devices/{id}` | 改名、修改访问级别、停用或启用；更换存储账号在 M4 |
 | POST | `/api/devices/{id}/rotate-token` | 轮换 token；旧 token 立即失效；一次性返回新 token |
 | DELETE | `/api/devices/{id}` | 删除 |
+
+设备：`{id, user_id, user_name, vault_id, vault_name, name, platform, login, access, status, created_at, token_rotated_at, first_seen_at, last_seen_at, last_ip, last_user_agent, online}`。`online` 表示最近 3 分钟内有请求（活动每 30 秒落盘一次，`_changes` 长轮询最长 60 秒）。列表可按 `user_id`、`vault_id`、`status`、`online` 过滤。
+
+- 创建：`{vault_id, name, platform?, access?, login?}`，返回 `201` 与 `{device, connection}`；`access` 默认 `read_write`；不给 `login` 时由用户名与设备名生成。正在删除的仓库不能添加设备。
+- 轮换 token 返回 `{device, connection}`。连接信息只在这两个响应中出现，API 响应一律 `Cache-Control: no-store`。
 
 连接信息结构：
 

@@ -10,6 +10,7 @@ mod browser;
 pub mod error;
 mod extract;
 pub mod guard;
+mod resources;
 mod serve;
 
 pub use serve::serve;
@@ -29,39 +30,63 @@ use serde_json::json;
 
 pub use self::guard::Guard;
 use self::{browser::Origins, error::ApiError, guard::Client};
+use url::Url;
+
 use crate::{
     config::Config,
     couch::CouchAdmin,
+    crypto::MasterKey,
     observe,
     plane::{Plane, net},
+    reconcile,
     service::admin_auth::AdminAuth,
     store::Store,
 };
+
+/// Process-wide services the admin plane uses.
+#[derive(Debug)]
+pub struct AdminRuntime {
+    /// Vault statistics and `/readyz`; `None` in tests without CouchDB.
+    pub couch: Option<CouchAdmin>,
+    /// Seals the storage-account passwords of new vaults.
+    pub master_key: Arc<MasterKey>,
+    /// Starts reconciliation after a change; `None` in tests.
+    pub reconcile: Option<reconcile::Handle>,
+}
 
 /// Everything the admin plane needs at runtime.
 #[derive(Debug)]
 pub struct AdminState {
     pub store: Store,
     pub auth: AdminAuth,
-    /// Checked by `/readyz`; `None` in tests without CouchDB.
-    pub couch: Option<CouchAdmin>,
+    pub runtime: AdminRuntime,
     pub guard: Guard,
+    /// `sync.public_url`, written into device connection info.
+    sync_url: Url,
     origins: Origins,
     metrics_cidrs: Vec<IpNet>,
     reauth_window_ms: i64,
 }
 
 impl AdminState {
-    pub fn new(config: &Config, store: Store, auth: AdminAuth, couch: Option<CouchAdmin>) -> Self {
+    pub fn new(config: &Config, store: Store, auth: AdminAuth, runtime: AdminRuntime) -> Self {
         Self {
             store,
             auth,
-            couch,
+            runtime,
             guard: Guard::new(&config.admin),
+            sync_url: config.sync.public_url.clone(),
             origins: Origins::new(config.admin.public_url.as_ref()),
             metrics_cidrs: config.admin.metrics_cidrs.clone(),
             reauth_window_ms: i64::try_from(config.admin.reauth_window.as_millis())
                 .unwrap_or(i64::MAX),
+        }
+    }
+
+    /// Asks the reconciler to look at a vault now.
+    fn reconcile(&self, vault_id: &str) {
+        if let Some(handle) = &self.runtime.reconcile {
+            handle.trigger(vault_id);
         }
     }
 }
@@ -78,6 +103,50 @@ pub fn router(state: Arc<AdminState>) -> Router {
         .route("/api/auth/sessions/{id}", delete(auth::revoke_session))
         .route("/api/security/lockouts", get(auth::lockouts))
         .route("/api/security/lockouts/{key}", delete(auth::clear_lockout))
+        .route(
+            "/api/admins",
+            get(resources::list_admins).post(resources::create_admin),
+        )
+        .route("/api/admins/{id}", delete(resources::delete_admin))
+        .route(
+            "/api/users",
+            get(resources::list_users).post(resources::create_user),
+        )
+        .route(
+            "/api/users/{id}",
+            get(resources::get_user)
+                .patch(resources::update_user)
+                .delete(resources::delete_user),
+        )
+        .route(
+            "/api/vaults",
+            get(resources::list_vaults).post(resources::create_vault),
+        )
+        .route(
+            "/api/vaults/{id}",
+            get(resources::get_vault)
+                .patch(resources::update_vault)
+                .delete(resources::delete_vault),
+        )
+        .route("/api/vaults/{id}/reset", post(resources::reset_vault))
+        .route(
+            "/api/vaults/{id}/reconcile",
+            post(resources::reconcile_vault),
+        )
+        .route(
+            "/api/devices",
+            get(resources::list_devices).post(resources::create_device),
+        )
+        .route(
+            "/api/devices/{id}",
+            get(resources::get_device)
+                .patch(resources::update_device)
+                .delete(resources::delete_device),
+        )
+        .route(
+            "/api/devices/{id}/rotate-token",
+            post(resources::rotate_device_token),
+        )
         .route_layer(middleware::from_fn_with_state(
             Arc::clone(&state),
             auth::require_session,
@@ -122,7 +191,7 @@ async fn readyz(
             .ok_or_else(ApiError::unauthenticated)?;
     }
     let store_ok = state.store.ping().await.is_ok();
-    let couch_ok = match &state.couch {
+    let couch_ok = match &state.runtime.couch {
         Some(couch) => couch.version().await.is_ok(),
         None => true,
     };

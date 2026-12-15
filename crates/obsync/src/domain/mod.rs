@@ -65,6 +65,29 @@ pub fn display_text(field: &'static str, value: &str) -> Result<String, RuleErro
     Ok(trimmed.to_owned())
 }
 
+/// Validates a free-text note: at most 1000 characters after trimming; line
+/// breaks and tabs allowed, other control characters not. An empty note is
+/// no note.
+pub fn note_text(value: &str) -> Result<Option<String>, RuleError> {
+    let trimmed = value.trim();
+    if trimmed.is_empty() {
+        return Ok(None);
+    }
+    if trimmed.chars().count() > 1000 {
+        return Err(RuleError::new("note", "must be at most 1000 characters"));
+    }
+    if trimmed
+        .chars()
+        .any(|c| c.is_control() && !matches!(c, '\n' | '\r' | '\t'))
+    {
+        return Err(RuleError::new(
+            "note",
+            "must not contain control characters",
+        ));
+    }
+    Ok(Some(trimmed.to_owned()))
+}
+
 /// Checks `value` against `^[a-z0-9][a-z0-9<extra>]{min-1,max-1}$`.
 pub(crate) fn is_identifier(value: &str, min: usize, max: usize, extra: &[u8]) -> bool {
     let bytes = value.as_bytes();
@@ -86,6 +109,14 @@ mod tests {
         assert!(display_text("name", "   ").is_err());
         assert!(display_text("name", "a\u{7}b").is_err());
         assert!(display_text("name", &"x".repeat(101)).is_err());
+    }
+
+    #[test]
+    fn notes() {
+        assert_eq!(note_text("  ").unwrap(), None);
+        assert_eq!(note_text(" a\nb ").unwrap().as_deref(), Some("a\nb"));
+        assert!(note_text("a\u{7}b").is_err());
+        assert!(note_text(&"x".repeat(1001)).is_err());
     }
 
     #[test]

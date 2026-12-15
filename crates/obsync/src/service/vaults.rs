@@ -1,10 +1,13 @@
 //! Vaults. Creating a vault records the desired state; the reconciler
 //! creates the CouchDB database, storage account and `_security`.
 
-use super::{Actor, ServiceError, new_id, users};
+use super::{Actor, Page, ServiceError, fetch_size, new_id, users};
 use crate::{
     crypto::{MasterKey, random},
-    domain::{self, vault},
+    domain::{
+        self, RuleError,
+        vault::{self, VaultState},
+    },
     store::{
         ActorKind, AuditRecord, NewStorageAccount, NewVault, Store, UserRow, VaultRow, VaultSummary,
     },
@@ -18,6 +21,31 @@ pub async fn create(
     name: &str,
 ) -> Result<(UserRow, VaultRow), ServiceError> {
     let user = users::resolve(store, user_name).await?;
+    create_for(store, master_key, actor, user, name).await
+}
+
+/// Creates a vault for the user with ID `user_id`.
+pub async fn create_for_user_id(
+    store: &Store,
+    master_key: &MasterKey,
+    actor: Actor<'_>,
+    user_id: &str,
+    name: &str,
+) -> Result<(UserRow, VaultRow), ServiceError> {
+    let user = store
+        .find_user_by_id(user_id)
+        .await?
+        .ok_or_else(|| ServiceError::NotFound("user".to_owned()))?;
+    create_for(store, master_key, actor, user, name).await
+}
+
+async fn create_for(
+    store: &Store,
+    master_key: &MasterKey,
+    actor: Actor<'_>,
+    user: UserRow,
+    name: &str,
+) -> Result<(UserRow, VaultRow), ServiceError> {
     let name = domain::display_text("vault name", name)?;
 
     let vault_uuid = uuid::Uuid::now_v7();
@@ -82,6 +110,129 @@ pub async fn resolve(
 
 pub async fn list(store: &Store) -> Result<Vec<VaultSummary>, ServiceError> {
     Ok(store.list_vaults().await?)
+}
+
+pub async fn page(
+    store: &Store,
+    user_id: Option<&str>,
+    cursor: Option<&str>,
+    limit: Option<i64>,
+) -> Result<Page<VaultSummary>, ServiceError> {
+    let fetched = fetch_size(limit);
+    let rows = store.vaults_page(user_id, cursor, fetched).await?;
+    Ok(Page::from_rows(rows, fetched, |v| &v.id))
+}
+
+pub async fn get(store: &Store, id: &str) -> Result<VaultSummary, ServiceError> {
+    store
+        .vault(id)
+        .await?
+        .ok_or_else(|| ServiceError::NotFound("vault".to_owned()))
+}
+
+pub async fn rename(
+    store: &Store,
+    actor: Actor<'_>,
+    id: &str,
+    name: &str,
+) -> Result<VaultSummary, ServiceError> {
+    let name = domain::display_text("name", name)?;
+    let audit = actor
+        .audit("vault.updated")
+        .target("vault", id)
+        .detail(serde_json::json!({ "name": name }));
+    if !store.rename_vault(id, &name, &audit).await? {
+        return Err(ServiceError::NotFound("vault".to_owned()));
+    }
+    get(store, id).await
+}
+
+fn wrong_state(vault: &VaultSummary, action: &str) -> ServiceError {
+    ServiceError::Refused {
+        code: "vault_state",
+        message: format!(
+            "vault `{}` is {}; cannot {action} it",
+            vault.name, vault.state
+        ),
+    }
+}
+
+/// Disables (`ready` → `disabled`) or enables (`disabled` → `ready`) a
+/// vault. Devices of a disabled vault are refused; its data stays.
+pub async fn set_enabled(
+    store: &Store,
+    actor: Actor<'_>,
+    id: &str,
+    enabled: bool,
+) -> Result<VaultSummary, ServiceError> {
+    let vault = get(store, id).await?;
+    let (from, to) = if enabled {
+        (VaultState::Disabled, VaultState::Ready)
+    } else {
+        (VaultState::Ready, VaultState::Disabled)
+    };
+    if VaultState::parse(&vault.state) == Some(to) {
+        return Ok(vault);
+    }
+    let audit = actor
+        .audit("vault.state_changed")
+        .target("vault", id)
+        .detail(serde_json::json!({ "from": from.as_str(), "to": to.as_str() }));
+    if !store.transition_vault(id, &[from], to, &audit).await? {
+        return Err(wrong_state(
+            &vault,
+            if enabled { "enable" } else { "disable" },
+        ));
+    }
+    get(store, id).await
+}
+
+/// Resets a `ready` vault's data (see [`reset`]), by ID.
+pub async fn reset_by_id(
+    store: &Store,
+    actor: Actor<'_>,
+    id: &str,
+) -> Result<VaultSummary, ServiceError> {
+    let vault = get(store, id).await?;
+    let audit = actor
+        .audit("vault.reset")
+        .target("vault", id)
+        .detail(serde_json::json!({ "user": vault.user_name, "name": vault.name }));
+    if !store.request_vault_reset(id, &audit).await? {
+        return Err(wrong_state(&vault, "reset"));
+    }
+    get(store, id).await
+}
+
+/// Requests deletion: the reconciler deletes the database and storage
+/// accounts, then the vault and its devices. `confirm_name` must repeat the
+/// vault's name.
+pub async fn delete(
+    store: &Store,
+    actor: Actor<'_>,
+    id: &str,
+    confirm_name: &str,
+) -> Result<VaultSummary, ServiceError> {
+    let vault = get(store, id).await?;
+    if confirm_name.trim() != vault.name {
+        return Err(RuleError::new("confirm_name", "does not match the vault name").into());
+    }
+    let audit = actor
+        .audit("vault.delete_requested")
+        .target("vault", id)
+        .detail(serde_json::json!({ "user": vault.user_name, "name": vault.name }));
+    let from = [
+        VaultState::Provisioning,
+        VaultState::Ready,
+        VaultState::Disabled,
+    ];
+    if !store
+        .transition_vault(id, &from, VaultState::Deleting, &audit)
+        .await?
+    {
+        return Err(wrong_state(&vault, "delete"));
+    }
+    get(store, id).await
 }
 
 /// Resets a vault's data on an administrator's request: the reconciler
@@ -280,5 +431,61 @@ mod tests {
                 ("vault.reset_refused", "device"),
             ]
         );
+    }
+
+    #[tokio::test]
+    async fn enable_disable_and_delete_follow_the_lifecycle() {
+        let dir = tempfile::tempdir().unwrap();
+        let store = Store::open(&dir.path().join("obsync.db")).await.unwrap().0;
+        let (key, _) = MasterKey::generate();
+        let user = users::create(&store, Actor::Cli, "alice", None)
+            .await
+            .unwrap();
+        let (_, vault) = create_for_user_id(&store, &key, Actor::Cli, &user.id, "Notes")
+            .await
+            .unwrap();
+
+        // Provisioning vaults cannot be disabled.
+        assert!(matches!(
+            set_enabled(&store, Actor::Cli, &vault.id, false).await,
+            Err(ServiceError::Refused {
+                code: "vault_state",
+                ..
+            })
+        ));
+        store
+            .reconcile_succeeded(
+                &vault.id,
+                Some((VaultState::Provisioning, VaultState::Ready)),
+            )
+            .await
+            .unwrap();
+        let disabled = set_enabled(&store, Actor::Cli, &vault.id, false)
+            .await
+            .unwrap();
+        assert_eq!(disabled.state, "disabled");
+        // Idempotent.
+        set_enabled(&store, Actor::Cli, &vault.id, false)
+            .await
+            .unwrap();
+        assert!(matches!(
+            reset_by_id(&store, Actor::Cli, &vault.id).await,
+            Err(ServiceError::Refused { .. })
+        ));
+        let renamed = rename(&store, Actor::Cli, &vault.id, " Work ")
+            .await
+            .unwrap();
+        assert_eq!(renamed.name, "Work");
+
+        assert!(matches!(
+            delete(&store, Actor::Cli, &vault.id, "Notes").await,
+            Err(ServiceError::Rule(_))
+        ));
+        let deleting = delete(&store, Actor::Cli, &vault.id, "Work").await.unwrap();
+        assert_eq!(deleting.state, "deleting");
+        assert!(matches!(
+            set_enabled(&store, Actor::Cli, &vault.id, true).await,
+            Err(ServiceError::Refused { .. })
+        ));
     }
 }
