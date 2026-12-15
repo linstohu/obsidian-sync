@@ -23,6 +23,21 @@ const check = (name, ok, extra = "") => {
   const info = await rw.info();
   check("db info through gateway", info.db_name === db);
 
+  // PouchDB reads the server UUID from `/` before replicating.
+  const basic = (u, p) => "Basic " + Buffer.from(`${u}:${p}`).toString("base64");
+  const root = await fetch(`${url}/`, { headers: { authorization: basic(roLogin, roToken) } });
+  const welcome = await root.json();
+  check(
+    "GET / answered by obsync",
+    root.status === 200 && welcome.couchdb === "Welcome" && /^[0-9a-f]{32}$/.test(welcome.uuid) &&
+      welcome.vendor?.name === "obsync" && !root.headers.get("server")?.includes("CouchDB"),
+    JSON.stringify(welcome)
+  );
+  const anonymousRoot = await fetch(`${url}/`);
+  check("GET / without credentials rejected", anonymousRoot.status === 401, `status=${anonymousRoot.status}`);
+  const pouchId = await rw.id();
+  check("PouchDB server id uses obsync uuid", pouchId.startsWith(welcome.uuid), pouchId);
+
   // Writer: documents shaped like LiveSync's (metadata + chunks), one attachment.
   const a = new PouchDB("a", { adapter: "memory" });
   const docs = [];

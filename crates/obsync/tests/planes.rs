@@ -84,6 +84,7 @@ async fn start() -> Running {
         reconcile: None,
         trusted_proxies: Vec::new(),
         max_request_body: config.sync.max_request_body.as_u64(),
+        server_uuid: "0".repeat(32),
     });
     let (stop, stopped) = oneshot::channel::<()>();
     let task = tokio::spawn(async move {

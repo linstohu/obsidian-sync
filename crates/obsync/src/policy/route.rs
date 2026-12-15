@@ -24,6 +24,8 @@ pub struct Allowed {
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Route {
+    /// `GET /`: answered by obsync with a minimal welcome document.
+    ServerInfo,
     DbInfo,
     /// `PUT /{db}`: answered by obsync (the database always exists).
     DbCreate,
@@ -43,6 +45,7 @@ impl Route {
     /// Stable, non-identifying label for logs, metrics and audit.
     pub fn category(self) -> &'static str {
         match self {
+            Self::ServerInfo => "server_info",
             Self::DbInfo => "db_info",
             Self::DbCreate => "db_create",
             Self::DbReset => "db_reset",
@@ -191,7 +194,14 @@ pub fn check(
     let method = Method::parse(method);
     let segments = decode_segments(raw_path)?;
     let Some((first, rest)) = segments.split_first() else {
-        return Err(Denial::Forbidden("server"));
+        // `/`: PouchDB reads the server UUID from it before replicating.
+        return match method {
+            Method::Get | Method::Head if raw_query.is_none_or(str::is_empty) => Ok(Allowed {
+                route: Route::ServerInfo,
+                inspect_bulk_docs: false,
+            }),
+            _ => Err(Denial::Forbidden("server")),
+        };
     };
     // `/`, `/_session`, `/_all_dbs`, `/_node/...`, `/_users`, ...
     if first.is_empty() || first.starts_with('_') {
@@ -419,6 +429,10 @@ mod tests {
 
     #[test]
     fn replication_requests_are_allowed() {
+        assert_eq!(route_of(rw("GET", "/")), Route::ServerInfo);
+        assert_eq!(route_of(ro("HEAD", "/")), Route::ServerInfo);
+        assert_eq!(rw("GET", "/?x=1"), Err(Denial::Forbidden("server")));
+        assert_eq!(rw("POST", "/"), Err(Denial::Forbidden("server")));
         assert_eq!(route_of(rw("GET", "/{db}")), Route::DbInfo);
         assert_eq!(route_of(rw("GET", "/{db}/")), Route::DbInfo);
         assert_eq!(route_of(rw("HEAD", "/{db}")), Route::DbInfo);
@@ -514,8 +528,9 @@ mod tests {
 
     #[test]
     fn everything_else_is_denied() {
+        // `GET /` is answered by obsync (see `server_info`); other methods are not.
+        assert_eq!(rw("PUT", "/"), Err(Denial::Forbidden("server")));
         for path in [
-            "/",
             "/_session",
             "/_all_dbs",
             "/_node/_local/_config",

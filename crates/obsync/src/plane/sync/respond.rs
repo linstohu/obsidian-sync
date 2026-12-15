@@ -49,6 +49,25 @@ pub fn reset_refused() -> Response {
     )
 }
 
+/// `GET /` for an authenticated device. Never forwarded: CouchDB's own
+/// welcome document would reveal its version and UUID. PouchDB only uses
+/// `uuid`, to name replication checkpoints, so it must be stable.
+pub fn welcome(server_uuid: &str) -> Response {
+    (
+        StatusCode::OK,
+        Json(json!({
+            "couchdb": "Welcome",
+            "version": COUCHDB_API_VERSION,
+            "uuid": server_uuid,
+            "vendor": { "name": "obsync", "version": env!("CARGO_PKG_VERSION") },
+        })),
+    )
+        .into_response()
+}
+
+/// The CouchDB API level obsync presents to devices.
+const COUCHDB_API_VERSION: &str = "3.5.0";
+
 /// `PUT /{db}`: the database always exists; CouchDB's own answer.
 pub fn file_exists() -> Response {
     couch_error(

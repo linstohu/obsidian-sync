@@ -238,6 +238,7 @@ async fn serve(args: ConfigArgs) -> anyhow::Result<()> {
         reconcile: Some(reconcile_handle),
         trusted_proxies: config.sync.trusted_proxies.clone(),
         max_request_body: config.sync.max_request_body.as_u64(),
+        server_uuid: plane::sync::server_uuid(&installation_id),
     });
 
     // Background tasks stop when `stop` turns true or is dropped.

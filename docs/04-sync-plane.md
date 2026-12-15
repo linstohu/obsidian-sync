@@ -40,6 +40,7 @@
 
 | 方法 | 路径 | 约束 |
 |---|---|---|
+| GET, HEAD | `/` | 不转发，obsync 返回最小欢迎文档，见 §4.5；不接受查询参数 |
 | GET, HEAD | `/{db}`、`/{db}/` | |
 | GET | `/{db}/_changes` | 见 §4.4 |
 | POST | `/{db}/_changes` | `filter` 只能是 `_doc_ids` 或 `_selector` |
@@ -61,7 +62,7 @@
 
 ### 4.3 其他一律拒绝
 
-包括但不限于：`/`、`/_session`、`/_utils`（Fauxton）、`/_up`、`/_all_dbs`、`/_dbs_info`、`/_node/*`、`/_config`、`/_users`、`/_replicator`、`/_replicate`、`/_active_tasks`、`/_scheduler/*`、`/_uuids`、`/{db}/_security`、`/{db}/_purge`、`/{db}/_compact`、`/{db}/_view_cleanup`、`/{db}/_design/*`、`/{db}/_find`、`/{db}/_index`、`/{db}/_explain`，以及其他任何以 `_` 开头的段。
+包括但不限于：`POST /` 等对 `/` 的其他方法、`/_session`、`/_utils`（Fauxton）、`/_up`、`/_all_dbs`、`/_dbs_info`、`/_node/*`、`/_config`、`/_users`、`/_replicator`、`/_replicate`、`/_active_tasks`、`/_scheduler/*`、`/_uuids`、`/{db}/_security`、`/{db}/_purge`、`/{db}/_compact`、`/{db}/_view_cleanup`、`/{db}/_design/*`、`/{db}/_find`、`/{db}/_index`、`/{db}/_explain`，以及其他任何以 `_` 开头的段。
 
 ```
 403 {"error":"forbidden","reason":"This operation is not permitted."}
@@ -82,6 +83,7 @@
 
 依据 LiveSync 及其公共库（livesync-commonlib 0.10）的源码与 PouchDB 9 端到端测试：
 
+- PouchDB 每次开始复制前调用 `id()`，读取 `GET /` 中的服务器 `uuid` 来命名检查点；被拒绝时它会退回使用数据库 URL，同步不受影响，但 LiveSync 会把每次 `403` 显示为"the request may have failed ... 403"。因此 obsync 对已认证设备的 `GET /` 直接返回 `{"couchdb":"Welcome","version":"3.5.0","uuid":…,"vendor":{"name":"obsync",…}}`：不转发，不暴露 CouchDB 的真实版本与 UUID；`uuid` 由安装 ID 派生（SHA-256 前 16 字节），重启后不变，检查点因此保持稳定。未认证的 `GET /` 仍为 `401`。
 - 同步所需的请求全部在白名单内：连接测试为 `GET /{db}`；复制使用 `_changes`（含 `_selector` 过滤的 POST）、`_bulk_get`、`_revs_diff`、`_bulk_docs`、`_all_docs`；检查点与里程碑文档写在 `_local/*`。
 - 以下两个功能会被拒绝，不影响同步：
   - 设置向导中可选的"检查 CouchDB 配置"面板读取 `/_node/_local/_config`（需要 CouchDB 管理员）。服务端配置由调和器负责，面板中显示失败即可。

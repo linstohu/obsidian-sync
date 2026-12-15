@@ -45,7 +45,7 @@
 | 事项 | 影响 | 里程碑 |
 |---|---|---|
 | LiveSync 实际调用的端点与查询参数全集 | 校准请求范围白名单。已按 LiveSync 源码与 PouchDB 9 端到端测试校准（见 [04 §4.5](04-sync-plane.md)），待真实插件验收 | M1 |
-| LiveSync 是否访问 `/`、`/_session`、`/_node/_local/_config`，以及被拒绝时的表现 | 源码显示只有可选的配置检查面板访问 `/_node/_local/_config`，决定直接拒绝；待真实插件确认界面表现 | M1 |
+| LiveSync 是否访问 `/`、`/_session`、`/_node/_local/_config`，以及被拒绝时的表现 | 已确认：PouchDB 复制前读取 `GET /`，改为返回最小兼容响应（[04 §4.5](04-sync-plane.md)）；`/_node/_local/_config` 只由可选的配置检查面板访问，继续拒绝；不访问 `/_session` | M1 |
 | LiveSync 对 `401`、`429`、`502`、`503` 与 `Retry-After` 的处理 | 失败预算与熔断的实际体验 | M1 / M4 |
 | LiveSync Setup URI 的编码格式 | 二维码能否直接导入配置；否则只编码连接信息文本 | M3 |
 | `_bulk_docs` 流式检查 `_id` 的性能 | 是否需要调整检查方式 | M1 |

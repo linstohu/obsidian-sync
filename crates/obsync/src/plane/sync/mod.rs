@@ -59,6 +59,20 @@ pub struct SyncState {
     pub reconcile: Option<reconcile::Handle>,
     pub trusted_proxies: Vec<IpNet>,
     pub max_request_body: u64,
+    /// Answered as `uuid` on `GET /`; see [`server_uuid`].
+    pub server_uuid: String,
+}
+
+/// Server UUID presented to devices, derived from the installation ID so
+/// it is stable across restarts (PouchDB names checkpoints after it) and
+/// unrelated to CouchDB's own UUID.
+pub fn server_uuid(installation_id: &str) -> String {
+    use sha2::{Digest as _, Sha256};
+    let digest = Sha256::digest(format!("obsync server uuid:{installation_id}").as_bytes());
+    digest[..16]
+        .iter()
+        .map(|byte| format!("{byte:02x}"))
+        .collect()
 }
 
 /// Builds the sync-plane router.
@@ -142,6 +156,7 @@ async fn handle(
     span.record("route", allowed.route.category());
 
     match allowed.route {
+        Route::ServerInfo => return respond::welcome(&state.server_uuid),
         Route::DbCreate => return respond::file_exists(),
         Route::DbReset => {
             let request_id = request
@@ -375,6 +390,15 @@ mod tests {
                 "{value}"
             );
         }
+    }
+
+    #[test]
+    fn server_uuid_is_stable_and_opaque() {
+        let id = "01a277e1-648c-72d8-9984-e25d81f4f7a1";
+        assert_eq!(server_uuid(id), server_uuid(id));
+        assert_ne!(server_uuid(id), server_uuid("another"));
+        assert_eq!(server_uuid(id).len(), 32);
+        assert!(!server_uuid(id).contains("01a277e1"));
     }
 
     #[test]
