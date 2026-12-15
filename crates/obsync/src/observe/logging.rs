@@ -1,3 +1,5 @@
+use std::io::IsTerminal as _;
+
 use anyhow::anyhow;
 use tracing_subscriber::EnvFilter;
 
@@ -21,7 +23,11 @@ pub fn init(config: &LogConfig) -> anyhow::Result<()> {
             .with_current_span(true)
             .with_span_list(false)
             .try_init(),
-        LogFormat::Pretty => builder.try_init(),
+        // Colours only on a terminal: escape codes in files and container
+        // logs break searching.
+        LogFormat::Pretty => builder
+            .with_ansi(std::io::stderr().is_terminal())
+            .try_init(),
     }
     .map_err(|error| anyhow!("failed to initialise logging: {error}"))
 }
