@@ -62,6 +62,7 @@ impl Bound {
         self,
         config: &Config,
         sync_state: Arc<sync::SyncState>,
+        admin_state: &admin::AdminState,
         shutdown: impl Future<Output = ()> + Send + 'static,
     ) -> anyhow::Result<()> {
         let (stop, stopped) = watch::channel(());
@@ -71,11 +72,12 @@ impl Bound {
             sync::router(config, sync_state).into_make_service_with_connect_info::<SocketAddr>(),
         )
         .with_graceful_shutdown(wait(stopped.clone()));
-        let admin = axum::serve(
+        let admin = admin::serve(
             self.admin,
-            admin::router(config).into_make_service_with_connect_info::<SocketAddr>(),
-        )
-        .with_graceful_shutdown(wait(stopped));
+            admin::router(admin_state),
+            admin_state.guard.clone(),
+            stopped,
+        );
 
         tokio::spawn(async move {
             shutdown.await;

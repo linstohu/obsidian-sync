@@ -132,7 +132,7 @@ Content-Type: application/json
 
 ### 5.5 浏览器防护
 
-- CSRF：`SameSite=Strict`；所有非 GET 请求的 `Origin` 必须等于管理入口的源；API 只接受 `application/json`。
+- CSRF：`SameSite=Strict`；除 GET、HEAD、OPTIONS 外的所有请求都必须带 `Origin`，且等于管理入口的源（定义见 [05 §2](05-admin-plane.md)），否则返回 `403 origin_mismatch`；带 body 的 API 请求只接受 `application/json`，否则返回 `415 unsupported_media_type`。
 - 响应头：严格 CSP（`default-src 'self'`，不允许内联脚本）、`frame-ancestors 'none'`、`X-Content-Type-Options: nosniff`、`Referrer-Policy: no-referrer`；HTTPS 下发送 HSTS。
 
 ## 6. 授权与请求范围

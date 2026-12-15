@@ -16,7 +16,10 @@ listen = "0.0.0.0:8081"
 #           "public":  anyone can reach the login page; requires an https
 #                      public_url and trusted_proxies.
 access = "private"
-allowed_cidrs = ["127.0.0.1/32"]
+# 172.31.253.1 is the gateway of the reference compose network: connections
+# to the port published on the host's 127.0.0.1 arrive from it. Drop it when
+# not running the reference compose.yaml.
+allowed_cidrs = ["127.0.0.1/32", "172.31.253.1/32"]
 # public_url = "https://admin.example.com"
 
 [couchdb]

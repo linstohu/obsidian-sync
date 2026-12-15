@@ -241,6 +241,8 @@ async fn serve(args: ConfigArgs) -> anyhow::Result<()> {
         server_uuid: plane::sync::server_uuid(&installation_id),
     });
 
+    let admin_state = plane::admin::AdminState::new(&config, store.clone());
+
     // Background tasks stop when `stop` turns true or is dropped.
     let (stop, stopped) = tokio::sync::watch::channel(false);
     let reconciler_task = tokio::spawn(runner.run(stopped.clone()));
@@ -257,7 +259,7 @@ async fn serve(args: ConfigArgs) -> anyhow::Result<()> {
     );
 
     let served = bound
-        .serve(&config, sync_state, async move {
+        .serve(&config, sync_state, &admin_state, async move {
             shutdown_signal().await;
             let _ = stop.send(true);
         })

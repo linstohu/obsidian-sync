@@ -51,7 +51,14 @@ services:
     networks: [backend]            # no published ports
 
 networks:
-  backend: {}
+  backend:
+    # Fixed so that its gateway address is known: Docker delivers connections
+    # to the published 127.0.0.1:8081 from the gateway (172.31.253.1), which
+    # is therefore listed in admin.allowed_cidrs of config.example.toml.
+    ipam:
+      config:
+        - subnet: 172.31.253.0/24
+          gateway: 172.31.253.1
 
 volumes:
   obsync-data: {}

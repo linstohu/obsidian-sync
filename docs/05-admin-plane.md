@@ -20,8 +20,10 @@
 
 在任何路由处理之前执行：
 
-- `admin.access = "private"`：客户端 IP（按 `admin.trusted_proxies` 解析）不在 `admin.allowed_cidrs` 中时，直接关闭连接，不返回任何内容。
-- `admin.access = "public"`：不检查来源；但请求必须来自 `admin.trusted_proxies` 且带 `X-Forwarded-Proto: https`，否则返回 `421`，并在日志中提示配置错误。
+- `admin.access = "private"`：客户端 IP（按 `admin.trusted_proxies` 解析）不在 `admin.allowed_cidrs` 中时，直接关闭连接，不返回任何内容。TCP 对端既不在 `allowed_cidrs` 也不是可信代理时，在读取请求之前就关闭；经可信代理到达的请求逐个按 `X-Forwarded-For` 解析出的客户端判断。为了能"不响应地关闭"，管理面不使用 `axum::serve`，而是自己的接受循环（hyper 服务返回错误即断开连接）。
+- `admin.access = "public"`：不检查来源；但请求必须来自 `admin.trusted_proxies` 且带 `X-Forwarded-Proto: https`（取最近一跳，即最后一个值），否则返回 `421 https_required`，并在日志中提示配置错误。
+- 请求是否经 HTTPS 到达：TCP 对端是可信代理且 `X-Forwarded-Proto` 为 `https`。直接连接的客户端声明的该头一律忽略。HTTPS 时发送 HSTS，会话 Cookie 使用 `__Host-` 前缀与 `Secure`。
+- 管理入口的源（CSRF 检查用，见 [03 §5.5](03-security.md)）：配置了 `admin.public_url` 时为其源；否则为浏览器实际使用的协议加 `Host` 头。
 
 ## 3. API 约定
 

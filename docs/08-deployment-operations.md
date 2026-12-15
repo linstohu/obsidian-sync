@@ -104,7 +104,7 @@ obsync 镜像基于 distroless（无 shell），以 uid 65532 运行；`/data` �
    grep -E '^(public_url|access|allowed_cidrs|format)' deploy/config.toml
    ```
 
-   管理入口默认 `access = "private"`，只有 `allowed_cidrs` 中的地址能访问；compose 也只把 `8081` 发布到本机回环地址。
+   管理入口默认 `access = "private"`，只有 `allowed_cidrs` 中的地址能访问；compose 也只把 `8081` 发布到本机回环地址。经 Docker 发布的端口，连接到达容器时的来源地址是 compose 网络的网关而不是 `127.0.0.1`，所以参考 compose 把网络固定为 `172.31.253.0/24`，示例配置的 `allowed_cidrs` 同时包含网关 `172.31.253.1/32`。该网段与宿主机已有网络冲突时，两处一起修改。
 
 3. 构建并启动。首次构建需要编译 Rust，视机器性能约 5～15 分钟；内存小于 4 GB 时先执行 `export CARGO_BUILD_JOBS=1` 并改用 `docker compose -f deploy/compose.yaml build --build-arg CARGO_BUILD_JOBS=1`，再执行 `up -d`：
 
@@ -222,7 +222,7 @@ open_max          = "2m"
 [admin]
 listen            = "0.0.0.0:8081"
 access            = "private"                     # 必填："private" | "public"
-allowed_cidrs     = ["127.0.0.1/32"]              # private 时必填
+allowed_cidrs     = ["127.0.0.1/32", "172.31.253.1/32"]  # private 时必填；第二项是参考 compose 网络的网关
 public_url        = "https://admin.example.com"   # public 时必填，必须为 https
 trusted_proxies   = []
 metrics_cidrs     = []
