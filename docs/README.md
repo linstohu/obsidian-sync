@@ -13,6 +13,6 @@
 | [07-data-model.md](07-data-model.md) | 控制存储表结构、告警、审计 |
 | [08-deployment-operations.md](08-deployment-operations.md) | 网络约定、安装、配置参考、命令行、升级、备份、可观测性 |
 | [09-roadmap.md](09-roadmap.md) | 里程碑、待验证事项、风险 |
-| [10-faq.md](10-faq.md) | 常见问题：部署、在 Obsidian 中配置 LiveSync、首台设备初始化、同步现象与排障命令 |
+| [10-faq.md](10-faq.md) | 常见问题：部署、配置 LiveSync、首台设备初始化、其他设备与 iOS、同步现象与排障命令 |
 
 术语表见 [01 §6](01-overview.md)。
