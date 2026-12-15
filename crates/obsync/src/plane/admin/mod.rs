@@ -8,8 +8,10 @@
 mod auth;
 mod browser;
 pub mod error;
+pub mod events;
 mod extract;
 pub mod guard;
+mod ops;
 mod resources;
 mod serve;
 
@@ -39,7 +41,7 @@ use crate::{
     observe,
     plane::{Plane, net},
     reconcile,
-    service::admin_auth::AdminAuth,
+    service::{admin_auth::AdminAuth, events::EventBus},
     store::Store,
 };
 
@@ -61,6 +63,8 @@ pub struct AdminState {
     pub auth: AdminAuth,
     pub runtime: AdminRuntime,
     pub guard: Guard,
+    pub events: EventBus,
+    config_summary: serde_json::Value,
     /// `sync.public_url`, written into device connection info.
     sync_url: Url,
     origins: Origins,
@@ -75,6 +79,8 @@ impl AdminState {
             auth,
             runtime,
             guard: Guard::new(&config.admin),
+            events: EventBus::new(),
+            config_summary: ops::config_summary(config),
             sync_url: config.sync.public_url.clone(),
             origins: Origins::new(config.admin.public_url.as_ref()),
             metrics_cidrs: config.admin.metrics_cidrs.clone(),
@@ -147,6 +153,13 @@ pub fn router(state: Arc<AdminState>) -> Router {
             "/api/devices/{id}/rotate-token",
             post(resources::rotate_device_token),
         )
+        .route("/api/overview", get(ops::overview))
+        .route("/api/events", get(events::stream))
+        .route("/api/system", get(ops::system))
+        .route("/api/system/check", post(ops::system_check))
+        .route("/api/alerts", get(ops::list_alerts))
+        .route("/api/alerts/{id}/ack", post(ops::ack_alert))
+        .route("/api/audit", get(ops::audit))
         .route_layer(middleware::from_fn_with_state(
             Arc::clone(&state),
             auth::require_session,

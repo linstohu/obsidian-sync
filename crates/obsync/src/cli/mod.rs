@@ -258,7 +258,11 @@ async fn serve(args: ConfigArgs) -> anyhow::Result<()> {
     // Background tasks stop when `stop` turns true or is dropped.
     let (stop, stopped) = tokio::sync::watch::channel(false);
     let reconciler_task = tokio::spawn(runner.run(stopped.clone()));
-    let activity_task = tokio::spawn(activity.run(stopped));
+    let activity_task = tokio::spawn(activity.run(stopped.clone()));
+    let events_task = tokio::spawn(plane::admin::events::watch(
+        Arc::clone(&admin_state),
+        stopped,
+    ));
 
     let bound = plane::Bound::bind(&config).await?;
     tracing::info!(
@@ -271,13 +275,17 @@ async fn serve(args: ConfigArgs) -> anyhow::Result<()> {
     );
 
     let served = bound
-        .serve(&config, sync_state, admin_state, async move {
+        .serve(&config, sync_state, Arc::clone(&admin_state), async move {
             shutdown_signal().await;
             let _ = stop.send(true);
         })
         .await;
     // Dropping the sender on an early error also stops the tasks.
-    for (name, task) in [("reconciler", reconciler_task), ("activity", activity_task)] {
+    for (name, task) in [
+        ("reconciler", reconciler_task),
+        ("activity", activity_task),
+        ("events", events_task),
+    ] {
         if let Err(error) = task.await {
             tracing::error!(%error, task = name, "background task failed");
         }

@@ -6,6 +6,7 @@ pub mod admin_auth;
 pub mod admins;
 pub mod device_auth;
 pub mod devices;
+pub mod events;
 pub mod sync_activity;
 pub mod users;
 pub mod vaults;

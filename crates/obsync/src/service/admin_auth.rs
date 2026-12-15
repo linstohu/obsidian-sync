@@ -409,6 +409,17 @@ impl AdminAuth {
         }))
     }
 
+    /// Whether a session cookie is still valid, without counting this as
+    /// activity: long-lived event streams must not keep a session alive.
+    pub async fn session_alive(&self, token: &str) -> Result<bool, ServiceError> {
+        let Some(row) = self.store.session(&digest(token)).await? else {
+            return Ok(false);
+        };
+        let now = now_ms();
+        Ok(now - row.last_seen_at < self.session_idle_ms
+            && now - row.created_at < self.session_max_ms)
+    }
+
     pub async fn logout(&self, session: &Session, caller: Caller<'_>) -> Result<(), ServiceError> {
         let ip = caller.ip.to_string();
         let actor = Actor::Admin {

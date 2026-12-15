@@ -19,18 +19,20 @@ mod admins;
 mod alerts;
 mod audit;
 mod devices;
+mod overview;
 mod reconcile;
 mod sessions;
 mod users;
 mod vaults;
 
 pub use admins::{AdminDeletion, AdminRow, NewAdmin};
-pub use alerts::{NewAlert, Severity};
-pub use audit::{ActorKind, AuditRecord};
+pub use alerts::{AlertFilter, AlertRow, NewAlert, Severity};
+pub use audit::{ActorKind, AuditFilter, AuditRecord, AuditRow};
 pub use devices::{
     DeviceChanges, DeviceConnectionRow, DeviceCredentialRow, DeviceFilter, DeviceSeen,
     DeviceSummary, NewDevice,
 };
+pub use overview::{DeviceCounts, DeviceSnapshot, VaultCounts, VaultSnapshot};
 pub use reconcile::VaultTarget;
 pub use sessions::{
     AdminCredentials, LoginRecorded, NewSession, SessionDigest, SessionListing, SessionRow,

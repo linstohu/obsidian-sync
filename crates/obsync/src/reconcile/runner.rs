@@ -29,22 +29,35 @@ const ALERT_AFTER_FAILURES: i64 = 3;
 const UNAVAILABLE_AFTER: u32 = 3;
 const COUCHDB_UNAVAILABLE: &str = "couchdb_unavailable";
 
-/// Requests reconciliation of a vault from anywhere in the process.
+#[derive(Debug)]
+enum Request {
+    Vault(String),
+    Full,
+}
+
+/// Requests reconciliation from anywhere in the process.
 #[derive(Debug, Clone)]
 pub struct Handle {
-    tx: mpsc::UnboundedSender<String>,
+    tx: mpsc::UnboundedSender<Request>,
 }
 
 impl Handle {
+    /// Reconciles one vault now, ignoring its backoff.
     pub fn trigger(&self, vault_id: &str) {
         // Only fails after shutdown, when there is nothing left to do.
-        let _ = self.tx.send(vault_id.to_owned());
+        let _ = self.tx.send(Request::Vault(vault_id.to_owned()));
+    }
+
+    /// Runs a full pass now: node configuration and every vault, ignoring
+    /// backoff.
+    pub fn full_pass(&self) {
+        let _ = self.tx.send(Request::Full);
     }
 }
 
 pub struct Runner {
     reconciler: Reconciler,
-    rx: mpsc::UnboundedReceiver<String>,
+    rx: mpsc::UnboundedReceiver<Request>,
     backoff: HashMap<String, Instant>,
     unreachable_streak: u32,
 }
@@ -92,10 +105,16 @@ impl Runner {
                         break;
                     }
                 }
-                Some(vault_id) = self.rx.recv() => {
-                    self.backoff.remove(&vault_id);
-                    self.reconcile(&vault_id).await;
-                }
+                Some(request) = self.rx.recv() => match request {
+                    Request::Vault(vault_id) => {
+                        self.backoff.remove(&vault_id);
+                        self.reconcile(&vault_id).await;
+                    }
+                    Request::Full => {
+                        self.backoff.clear();
+                        self.full_pass().await;
+                    }
+                },
                 _ = pending.tick() => self.pending_pass().await,
                 _ = full.tick() => self.periodic_full_pass().await,
             }

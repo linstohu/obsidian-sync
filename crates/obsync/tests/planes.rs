@@ -96,6 +96,8 @@ struct Running {
     admin: SocketAddr,
     stop: oneshot::Sender<()>,
     task: tokio::task::JoinHandle<anyhow::Result<()>>,
+    /// Stops the event watcher when dropped.
+    _watcher: tokio::sync::watch::Sender<bool>,
 }
 
 async fn start() -> Running {
@@ -139,6 +141,11 @@ async fn start_with(admin: &str) -> Running {
             reconcile: None,
         },
     ));
+    let (watcher, watcher_stopped) = tokio::sync::watch::channel(false);
+    tokio::spawn(obsync::plane::admin::events::watch(
+        Arc::clone(&admin_state),
+        watcher_stopped,
+    ));
     let (stop, stopped) = oneshot::channel::<()>();
     let task = tokio::spawn(async move {
         bound
@@ -153,13 +160,15 @@ async fn start_with(admin: &str) -> Running {
         admin,
         stop,
         task,
+        _watcher: watcher,
     }
 }
 
 impl Running {
     async fn shutdown(self) {
         self.stop.send(()).expect("server still running");
-        tokio::time::timeout(Duration::from_secs(5), self.task)
+        // Open event streams are closed after the admin plane's 5 s grace.
+        tokio::time::timeout(Duration::from_secs(10), self.task)
             .await
             .expect("graceful shutdown within timeout")
             .expect("task joined")
@@ -706,4 +715,169 @@ async fn admin_accounts_need_reauth_and_keep_the_last_one() {
     assert!(listed.contains(r#""username":"second""#), "{listed}");
     assert!(!listed.contains("password_hash"), "{listed}");
     server.shutdown().await;
+}
+
+#[tokio::test]
+async fn event_stream_reports_vault_changes() {
+    let server = start().await;
+    let addr = server.admin;
+    let cookie = login_ops(addr).await;
+
+    let mut events = TcpStream::connect(addr).await.unwrap();
+    events
+        .write_all(
+            format!(
+                "GET /api/events HTTP/1.1\r\nHost: {addr}\r\nCookie: obsync_session={cookie}\r\n\r\n"
+            )
+            .as_bytes(),
+        )
+        .await
+        .unwrap();
+
+    let user = admin_call(
+        addr,
+        "POST",
+        "/api/users",
+        Some(&cookie),
+        Some(r#"{"name":"alice"}"#),
+    )
+    .await;
+    let user_id = json_field(&user, "id");
+    let vault = admin_call(
+        addr,
+        "POST",
+        "/api/vaults",
+        Some(&cookie),
+        Some(&format!(r#"{{"user_id":"{user_id}","name":"Notes"}}"#)),
+    )
+    .await;
+    let vault_id = json_field(&vault, "id");
+
+    let mut received = String::new();
+    let mut buffer = [0u8; 4096];
+    let deadline = tokio::time::Instant::now() + Duration::from_secs(8);
+    while !received.contains(&vault_id) {
+        let read = tokio::time::timeout_at(deadline, events.read(&mut buffer))
+            .await
+            .unwrap_or_else(|_| panic!("no vault event in time: {received}"))
+            .unwrap();
+        assert!(read > 0, "stream closed: {received}");
+        received.push_str(&String::from_utf8_lossy(&buffer[..read]));
+    }
+    assert!(received.starts_with("HTTP/1.1 200"), "{received}");
+    assert!(received.contains("text/event-stream"), "{received}");
+    assert!(received.contains("event: vault.updated"), "{received}");
+    assert!(received.contains(r#""state":"provisioning""#), "{received}");
+    assert!(received.contains("id: "), "{received}");
+
+    // A position from another run cannot be replayed.
+    let mut stale = TcpStream::connect(addr).await.unwrap();
+    stale
+        .write_all(
+            format!(
+                "GET /api/events HTTP/1.1\r\nHost: {addr}\r\nCookie: obsync_session={cookie}\r\n\
+                 Last-Event-ID: 00000000-1\r\n\r\n"
+            )
+            .as_bytes(),
+        )
+        .await
+        .unwrap();
+    let mut first = String::new();
+    while !first.contains("event: resync") {
+        let read = tokio::time::timeout(Duration::from_secs(5), stale.read(&mut buffer))
+            .await
+            .unwrap()
+            .unwrap();
+        assert!(read > 0, "{first}");
+        first.push_str(&String::from_utf8_lossy(&buffer[..read]));
+    }
+    drop(events);
+    drop(stale);
+    server.shutdown().await;
+}
+
+#[tokio::test]
+async fn overview_system_alerts_and_audit() {
+    let server = start().await;
+    let addr = server.admin;
+    let cookie = login_ops(addr).await;
+    let get = |path: &'static str| {
+        let cookie = cookie.clone();
+        async move { admin_call(addr, "GET", path, Some(&cookie), None).await }
+    };
+
+    let overview = get("/api/overview").await;
+    assert_eq!(status(&overview), 200, "{overview}");
+    assert!(overview.contains(r#""control_store":"ok""#), "{overview}");
+    assert!(
+        overview.contains(r#""unacknowledged_alerts":0"#),
+        "{overview}"
+    );
+
+    let system = get("/api/system").await;
+    assert_eq!(status(&system), 200, "{system}");
+    assert!(system.contains(r#""access":"private""#), "{system}");
+    assert!(!system.contains("password"), "{system}");
+    let check = admin_call(addr, "POST", "/api/system/check", Some(&cookie), None).await;
+    assert_eq!(status(&check), 200, "{check}");
+
+    let store = Store::open(&server._dir.path().join("obsync.db"))
+        .await
+        .unwrap()
+        .0;
+    store
+        .raise_alert(&obsync::store::NewAlert {
+            kind: "reconcile_failed",
+            severity: obsync::store::Severity::Warning,
+            target: Some(("vault", "v1")),
+            dedupe_key: "reconcile_failed:v1",
+            message: "boom",
+        })
+        .await
+        .unwrap();
+    let open = get("/api/alerts?open=true&acked=false").await;
+    let alert_id = json_field(&open, "id");
+    let acked = admin_call(
+        addr,
+        "POST",
+        &format!("/api/alerts/{alert_id}/ack"),
+        Some(&cookie),
+        None,
+    )
+    .await;
+    assert_eq!(status(&acked), 200, "{acked}");
+    assert!(acked.contains(r#""acked_by":""#), "{acked}");
+    let unacked = get("/api/alerts?acked=false").await;
+    assert!(unacked.contains(r#""items":[]"#), "{unacked}");
+    let missing = admin_call(addr, "POST", "/api/alerts/nope/ack", Some(&cookie), None).await;
+    assert_eq!(status(&missing), 404, "{missing}");
+
+    let audit = get("/api/audit?action=auth.admin.&limit=1").await;
+    assert_eq!(status(&audit), 200, "{audit}");
+    assert!(audit.contains(r#""action":"auth.admin.login""#), "{audit}");
+    let acks = get("/api/audit?action=alert.acked").await;
+    assert!(acks.contains(&alert_id), "{acks}");
+    server.shutdown().await;
+}
+
+#[tokio::test]
+async fn shutdown_closes_open_event_streams() {
+    let server = start().await;
+    let addr = server.admin;
+    let cookie = login_ops(addr).await;
+    let mut events = TcpStream::connect(addr).await.unwrap();
+    events
+        .write_all(
+            format!(
+                "GET /api/events HTTP/1.1\r\nHost: {addr}\r\nCookie: obsync_session={cookie}\r\n\r\n"
+            )
+            .as_bytes(),
+        )
+        .await
+        .unwrap();
+    let mut buffer = [0u8; 1024];
+    let read = events.read(&mut buffer).await.unwrap();
+    assert!(String::from_utf8_lossy(&buffer[..read]).starts_with("HTTP/1.1 200"));
+    server.shutdown().await;
+    drop(events);
 }

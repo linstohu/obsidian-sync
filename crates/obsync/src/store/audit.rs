@@ -99,3 +99,79 @@ pub(super) async fn append(
     .await?;
     Ok(())
 }
+
+#[derive(Debug, Clone, sqlx::FromRow, serde::Serialize)]
+pub struct AuditRow {
+    pub id: String,
+    pub ts: i64,
+    pub actor_kind: String,
+    pub actor_id: Option<String>,
+    pub action: String,
+    pub target_kind: Option<String>,
+    pub target_id: Option<String>,
+    pub ip: Option<String>,
+    pub request_id: Option<String>,
+    /// JSON text.
+    pub detail: Option<String>,
+}
+
+/// Filters for [`super::Store::audit_page`]; `None` matches everything.
+#[derive(Debug, Clone, Default)]
+pub struct AuditFilter<'a> {
+    pub from: Option<i64>,
+    pub to: Option<i64>,
+    pub actor_kind: Option<&'a str>,
+    pub actor_id: Option<&'a str>,
+    pub target_kind: Option<&'a str>,
+    pub target_id: Option<&'a str>,
+    /// Exact action, or a prefix ending in `.` (e.g. `vault.`).
+    pub action: Option<&'a str>,
+}
+
+impl super::Store {
+    /// Audit events, newest first, before `before` (an event ID).
+    pub async fn audit_page(
+        &self,
+        filter: &AuditFilter<'_>,
+        before: Option<&str>,
+        limit: i64,
+    ) -> Result<Vec<AuditRow>, StoreError> {
+        let action_prefix = filter
+            .action
+            .filter(|action| action.ends_with('.'))
+            .map(|prefix| format!("{}%", prefix.replace('%', "").replace('_', "\\_")));
+        let action_exact = filter.action.filter(|action| !action.ends_with('.'));
+        Ok(sqlx::query_as(
+            "SELECT id, ts, actor_kind, actor_id, action, target_kind, target_id, ip, \
+             request_id, detail FROM audit_events \
+             WHERE (? IS NULL OR ts >= ?) AND (? IS NULL OR ts < ?) \
+               AND (? IS NULL OR actor_kind = ?) AND (? IS NULL OR actor_id = ?) \
+               AND (? IS NULL OR target_kind = ?) AND (? IS NULL OR target_id = ?) \
+               AND (? IS NULL OR action = ?) \
+               AND (? IS NULL OR action LIKE ? ESCAPE '\\') \
+               AND (? IS NULL OR id < ?) \
+             ORDER BY id DESC LIMIT ?",
+        )
+        .bind(filter.from)
+        .bind(filter.from)
+        .bind(filter.to)
+        .bind(filter.to)
+        .bind(filter.actor_kind)
+        .bind(filter.actor_kind)
+        .bind(filter.actor_id)
+        .bind(filter.actor_id)
+        .bind(filter.target_kind)
+        .bind(filter.target_kind)
+        .bind(filter.target_id)
+        .bind(filter.target_id)
+        .bind(action_exact)
+        .bind(action_exact)
+        .bind(action_prefix.as_deref())
+        .bind(action_prefix.as_deref())
+        .bind(before)
+        .bind(before)
+        .bind(limit)
+        .fetch_all(self.pool())
+        .await?)
+    }
+}

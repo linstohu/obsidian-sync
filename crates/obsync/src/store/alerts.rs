@@ -82,6 +82,119 @@ impl Store {
     }
 }
 
+#[derive(Debug, Clone, sqlx::FromRow, serde::Serialize)]
+pub struct AlertRow {
+    pub id: String,
+    pub kind: String,
+    pub severity: String,
+    pub target_kind: Option<String>,
+    pub target_id: Option<String>,
+    pub message: String,
+    pub first_at: i64,
+    pub last_at: i64,
+    pub count: i64,
+    pub resolved_at: Option<i64>,
+    pub acked_at: Option<i64>,
+    pub acked_by: Option<String>,
+}
+
+/// Filters for [`Store::alerts_page`]; `None` matches everything.
+#[derive(Debug, Clone, Copy, Default)]
+pub struct AlertFilter {
+    /// `Some(true)`: unresolved only; `Some(false)`: resolved only.
+    pub open: Option<bool>,
+    /// `Some(true)`: acknowledged only; `Some(false)`: unacknowledged only.
+    pub acked: Option<bool>,
+}
+
+impl Store {
+    /// Alerts, newest first, before `before` (an alert ID).
+    pub async fn alerts_page(
+        &self,
+        filter: AlertFilter,
+        before: Option<&str>,
+        limit: i64,
+    ) -> Result<Vec<AlertRow>, StoreError> {
+        Ok(sqlx::query_as(
+            "SELECT id, kind, severity, target_kind, target_id, message, first_at, last_at, \
+             count, resolved_at, acked_at, acked_by FROM alerts \
+             WHERE (? IS NULL OR (resolved_at IS NULL) = ?) \
+               AND (? IS NULL OR (acked_at IS NOT NULL) = ?) \
+               AND (? IS NULL OR id < ?) \
+             ORDER BY id DESC LIMIT ?",
+        )
+        .bind(filter.open)
+        .bind(filter.open)
+        .bind(filter.acked)
+        .bind(filter.acked)
+        .bind(before)
+        .bind(before)
+        .bind(limit)
+        .fetch_all(self.pool())
+        .await?)
+    }
+
+    pub async fn alert(&self, id: &str) -> Result<Option<AlertRow>, StoreError> {
+        Ok(sqlx::query_as(
+            "SELECT id, kind, severity, target_kind, target_id, message, first_at, last_at, \
+             count, resolved_at, acked_at, acked_by FROM alerts WHERE id = ?",
+        )
+        .bind(id)
+        .fetch_optional(self.pool())
+        .await?)
+    }
+
+    /// Acknowledges an alert. Returns `false` when it does not exist;
+    /// acknowledging twice keeps the first acknowledgement.
+    pub async fn ack_alert(
+        &self,
+        id: &str,
+        admin_id: &str,
+        audit_record: &super::AuditRecord<'_>,
+    ) -> Result<bool, StoreError> {
+        let mut tx = self.pool().begin().await?;
+        let exists: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM alerts WHERE id = ?")
+            .bind(id)
+            .fetch_one(&mut *tx)
+            .await?;
+        if exists == 0 {
+            return Ok(false);
+        }
+        let acked = sqlx::query(
+            "UPDATE alerts SET acked_at = ?, acked_by = ? WHERE id = ? AND acked_at IS NULL",
+        )
+        .bind(now_ms())
+        .bind(admin_id)
+        .bind(id)
+        .execute(&mut *tx)
+        .await?
+        .rows_affected();
+        if acked > 0 {
+            super::audit::append(&mut tx, audit_record).await?;
+        }
+        tx.commit().await?;
+        Ok(true)
+    }
+
+    /// Open alerts not yet acknowledged.
+    pub async fn unacked_open_alerts(&self) -> Result<i64, StoreError> {
+        Ok(sqlx::query_scalar(
+            "SELECT COUNT(*) FROM alerts WHERE resolved_at IS NULL AND acked_at IS NULL",
+        )
+        .fetch_one(self.pool())
+        .await?)
+    }
+
+    /// `(id, kind, severity)` of every open alert.
+    pub async fn open_alert_keys(&self) -> Result<Vec<(String, String, String)>, StoreError> {
+        Ok(
+            sqlx::query_as("SELECT id, kind, severity FROM alerts WHERE resolved_at IS NULL")
+                .fetch_all(self.pool())
+                .await?,
+        )
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

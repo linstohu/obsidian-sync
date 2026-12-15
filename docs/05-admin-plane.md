@@ -141,12 +141,19 @@
 | POST | `/api/alerts/{id}/ack` | 确认告警 |
 | GET | `/api/audit` | 审计日志，按时间、操作者、对象、动作过滤 |
 
+- 告警列表按时间倒序，可按 `open`（是否未解决）、`acked`（是否已确认）过滤。确认告警写审计 `alert.acked`，重复确认保留第一次的确认人与时间。
+- 审计查询按时间倒序；参数 `from`（含）与 `to`（不含）为毫秒时间戳，`actor_kind`、`actor_id`、`target_kind`、`target_id` 精确匹配，`action` 为精确动作或以 `.` 结尾的前缀（如 `vault.`）。
+
 ### 4.7 系统
 
 | 方法 | 路径 | 说明 |
 |---|---|---|
 | GET | `/api/system` | 版本、配置摘要（不含机密）、CouchDB 版本与检查结果 |
 | POST | `/api/system/check` | 立即执行一次完整检查与调和 |
+
+- 概览：`{health: {control_store, couchdb}, breaker, unacknowledged_alerts, vaults: {total, provisioning, ready, disabled, resetting, deleting, failing}, devices: {total, active, disabled, online, never_seen}, online_devices}`；`breaker` 在 M4 之前为 `null`，`online_devices` 最多 20 台。
+- 系统：`{version, config, couchdb: {reachable, version, version_supported, minimum_version, node_config}}`。`config` 是配置摘要，不含任何机密文件路径；CouchDB 地址去掉用户信息。`node_config` 逐项列出调和器维护的节点配置及其当前值。
+- `POST /api/system/check` 请调和器立即执行一次完整调和（节点配置与所有仓库，忽略退避），并返回当前的系统信息；调和在后台进行，结果通过事件流与告警体现。
 
 ## 5. 事件流
 
@@ -159,10 +166,18 @@
 | `device.presence` | 设备上线或离线 |
 | `lockout.changed` | 锁定产生或解除 |
 | `alert.raised` / `alert.resolved` | 告警变化 |
-| `breaker.changed` | 熔断状态变化 |
+| `breaker.changed` | 熔断状态变化（M4） |
 | `health.changed` | CouchDB 可用性变化 |
 
 事件只包含对象 ID 与状态摘要，不包含机密。断线重连时使用 `Last-Event-ID` 补发，补发不了时前端整体刷新数据。
+
+实现要点：
+
+- 事件来源：后台任务每 2 秒比较一次控制存储的快照（仓库状态与错误、设备的首次连接与在线状态、未解决告警、登录锁定），把差异作为事件发布；CouchDB 可用性每 10 秒探测一次。这样命令行（另一个进程）与调和器造成的变化也会出现，不需要每个写入点单独通知。代价是事件最多延迟约 2 秒，设备在线状态还受活动每 30 秒落盘的影响。
+- 事件格式：`event:` 为事件名，`data:` 为 JSON，`id:` 为 `<启动标识>-<序号>`。仓库被移除时发送 `vault.updated`，`state` 为 `deleted`。
+- 补发：保留最近 1024 个事件。`Last-Event-ID` 来自本次启动且仍在保留范围内时补发其后的事件；否则（重启过、落后太多、格式不对）先发送 `event: resync`，前端应整体刷新。订阅者处理过慢时同样收到 `resync`。
+- 连接每 15 秒发送一次保活注释。每 60 秒检查一次会话，会话失效即结束；检查**不**刷新会话的活跃时间，开着的事件流不会让会话永不过期。
+- 关闭进程时，事件流在 5 秒宽限期后被断开。
 
 ## 6. 管理员的初始化
 

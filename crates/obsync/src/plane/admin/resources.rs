@@ -40,7 +40,7 @@ use crate::{
 
 /// A device counts as online when seen within this window. Activity is
 /// written every 30 s and `_changes` long-polls last up to 60 s.
-const ONLINE_WINDOW_MS: i64 = 3 * 60 * 1000;
+pub(super) const ONLINE_WINDOW_MS: i64 = 3 * 60 * 1000;
 
 type ApiResult<T> = Result<T, ApiError>;
 

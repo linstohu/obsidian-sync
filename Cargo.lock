@@ -1251,6 +1251,7 @@ dependencies = [
  "clap",
  "figment",
  "form_urlencoded",
+ "futures-util",
  "getrandom",
  "http",
  "http-body-util",

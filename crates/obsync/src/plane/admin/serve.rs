@@ -25,6 +25,9 @@ use crate::plane::wait;
 
 /// Time a client may take to send request headers.
 const HEADER_READ_TIMEOUT: Duration = Duration::from_secs(30);
+/// How long open connections may finish after shutdown starts; event
+/// streams never finish on their own, so what remains is then dropped.
+const SHUTDOWN_GRACE: Duration = Duration::from_secs(5);
 /// Pause after an accept error that is not about a single connection
 /// (e.g. too many open files), so the loop does not spin.
 const ACCEPT_BACKOFF: Duration = Duration::from_millis(100);
@@ -95,7 +98,17 @@ pub async fn serve(
         });
     }
     drop(listener);
-    while connections.join_next().await.is_some() {}
+    let drained = tokio::time::timeout(SHUTDOWN_GRACE, async {
+        while connections.join_next().await.is_some() {}
+    })
+    .await;
+    if drained.is_err() {
+        tracing::debug!(
+            open = connections.len(),
+            "closing remaining admin connections"
+        );
+        connections.shutdown().await;
+    }
     Ok(())
 }
 
