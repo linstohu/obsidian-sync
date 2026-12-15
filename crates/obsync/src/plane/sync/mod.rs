@@ -149,7 +149,14 @@ async fn handle(
                     state.activity.forbidden(&device.device_id, category);
                     respond::forbidden()
                 }
-                Denial::BadRequest(reason) => respond::bad_request(reason),
+                Denial::BadRequest(reason) => {
+                    tracing::info!(reason, "request rejected");
+                    respond::bad_request(reason)
+                }
+                Denial::UnsupportedParameter { route, parameter } => {
+                    tracing::info!(attempted = route, parameter, "unsupported query parameter");
+                    respond::bad_request("Unsupported query parameter.")
+                }
             };
         }
     };

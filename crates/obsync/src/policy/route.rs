@@ -83,19 +83,25 @@ pub enum Denial {
     Forbidden(&'static str),
     /// `400`: malformed path or parameters.
     BadRequest(&'static str),
+    /// `400`: a query parameter outside the route's allowlist. Carries the
+    /// attempted route and the parameter name if it appears in any allowlist
+    /// (`"other"` otherwise), so that logs never echo client-chosen names.
+    UnsupportedParameter {
+        route: &'static str,
+        parameter: &'static str,
+    },
 }
 
 impl Denial {
     pub fn category(self) -> &'static str {
         match self {
             Self::Forbidden(category) => category,
-            Self::BadRequest(_) => "bad_request",
+            Self::BadRequest(_) | Self::UnsupportedParameter { .. } => "bad_request",
         }
     }
 }
 
 const INVALID_PATH: Denial = Denial::BadRequest("Invalid path.");
-const UNSUPPORTED_PARAMETER: Denial = Denial::BadRequest("Unsupported query parameter.");
 
 const DB_INFO_PARAMS: &[&str] = &[];
 const CHANGES_PARAMS: &[&str] = &[
@@ -154,6 +160,23 @@ const DOC_READ_PARAMS: &[&str] = &[
 ];
 const DOC_PUT_PARAMS: &[&str] = &["new_edits", "rev"];
 const REV_PARAM: &[&str] = &["rev"];
+const ALL_PARAMS: &[&[&str]] = &[
+    CHANGES_PARAMS,
+    ALL_DOCS_PARAMS,
+    BULK_GET_PARAMS,
+    DOC_READ_PARAMS,
+    DOC_PUT_PARAMS,
+];
+
+/// The parameter name as a `'static` allowlisted name, or `"other"`.
+fn known_parameter(name: &str) -> &'static str {
+    ALL_PARAMS
+        .iter()
+        .flat_map(|list| list.iter())
+        .find(|known| **known == name)
+        .copied()
+        .unwrap_or("other")
+}
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Method {
@@ -218,7 +241,10 @@ pub fn check(
     }
     for (key, _) in &params {
         if !allowed_params.contains(&key.as_str()) {
-            return Err(UNSUPPORTED_PARAMETER);
+            return Err(Denial::UnsupportedParameter {
+                route: route.category(),
+                parameter: known_parameter(key),
+            });
         }
     }
 
@@ -552,7 +578,10 @@ mod tests {
         assert_eq!(ro("DELETE", "/{db}"), Err(Denial::Forbidden("read_only")));
         assert_eq!(
             rw("DELETE", "/{db}?purge=true"),
-            Err(Denial::BadRequest("Unsupported query parameter."))
+            Err(Denial::UnsupportedParameter {
+                route: "db_reset",
+                parameter: "other"
+            })
         );
         for path in ["/{db}/_design/chunks", "/{db}/_design/x/_view/y"] {
             assert_eq!(rw("GET", path), Err(Denial::Forbidden("design")), "{path}");
@@ -591,7 +620,10 @@ mod tests {
     fn changes_parameters_are_constrained() {
         assert_eq!(
             rw("GET", "/{db}/_changes?filter=_view&view=x/y"),
-            Err(Denial::BadRequest("Unsupported query parameter."))
+            Err(Denial::UnsupportedParameter {
+                route: "changes",
+                parameter: "other"
+            })
         );
         assert_eq!(
             rw("GET", "/{db}/_changes?filter=_view"),
@@ -618,11 +650,20 @@ mod tests {
             Err(Denial::BadRequest(_))
         ));
         assert!(rw("GET", "/{db}/_changes?heartbeat=true&feed=continuous").is_ok());
-        assert!(matches!(rw("GET", "/{db}?x=1"), Err(Denial::BadRequest(_))));
-        assert!(matches!(
+        assert_eq!(
+            rw("GET", "/{db}?limit=1"),
+            Err(Denial::UnsupportedParameter {
+                route: "db_info",
+                parameter: "limit"
+            })
+        );
+        assert_eq!(
             rw("PUT", "/{db}/doc?batch=ok"),
-            Err(Denial::BadRequest(_))
-        ));
+            Err(Denial::UnsupportedParameter {
+                route: "doc",
+                parameter: "other"
+            })
+        );
     }
 
     #[test]
