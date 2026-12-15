@@ -86,7 +86,7 @@ pub struct LoggedIn {
     pub session: Session,
 }
 
-#[derive(Debug, Clone, serde::Serialize)]
+#[derive(Debug, Clone, serde::Serialize, utoipa::ToSchema)]
 pub struct SessionView {
     pub id: String,
     pub created_at: i64,
@@ -96,7 +96,7 @@ pub struct SessionView {
     pub current: bool,
 }
 
-#[derive(Debug, Clone, serde::Serialize)]
+#[derive(Debug, Clone, serde::Serialize, utoipa::ToSchema)]
 pub struct LockoutView {
     /// `admin_login:<ip>`.
     pub key: String,

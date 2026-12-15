@@ -3,7 +3,7 @@
 
 use super::{Store, StoreError};
 
-#[derive(Debug, Clone, Default, serde::Serialize)]
+#[derive(Debug, Clone, Default, serde::Serialize, utoipa::ToSchema)]
 pub struct VaultCounts {
     pub total: i64,
     pub provisioning: i64,
@@ -15,7 +15,7 @@ pub struct VaultCounts {
     pub failing: i64,
 }
 
-#[derive(Debug, Clone, Default, serde::Serialize)]
+#[derive(Debug, Clone, Default, serde::Serialize, utoipa::ToSchema)]
 pub struct DeviceCounts {
     pub total: i64,
     pub active: i64,

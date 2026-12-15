@@ -25,7 +25,12 @@ use futures_util::stream;
 use serde_json::json;
 use tokio::sync::{broadcast, watch};
 
-use super::{AdminState, auth, error::ApiError, guard::Client, resources::ONLINE_WINDOW_MS};
+use super::{
+    AdminState, auth,
+    error::{ApiError, ErrorBody},
+    guard::Client,
+    resources::ONLINE_WINDOW_MS,
+};
 use crate::{
     domain::time::now_ms,
     service::events::{AdminEvent, EventBus},
@@ -219,6 +224,10 @@ async fn next_event(mut st: StreamState) -> Option<(Result<Event, Infallible>, S
 
 /// `GET /api/events`. Sends `resync` when the position in `Last-Event-ID`
 /// cannot be replayed (restart, or too far behind).
+#[utoipa::path(get, path = "/api/events", tag = "events",
+    params(("Last-Event-ID" = Option<String>, Header, description = "Resume after this event")),
+    responses((status = 200, description = "Server-sent events; see docs/05-admin-plane.md §5", content_type = "text/event-stream", body = String),
+        (status = "default", description = "Error", body = ErrorBody)))]
 pub async fn stream(
     State(state): State<Arc<AdminState>>,
     Extension(client): Extension<Client>,

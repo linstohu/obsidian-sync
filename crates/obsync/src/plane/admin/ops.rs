@@ -12,7 +12,7 @@ use serde_json::{Value, json};
 
 use super::{
     AdminState,
-    error::ApiError,
+    error::{ApiError, ErrorBody},
     extract::{ApiQuery, Context},
     resources::{DeviceView, ONLINE_WINDOW_MS},
 };
@@ -68,7 +68,7 @@ pub fn config_summary(config: &Config) -> Value {
     })
 }
 
-#[derive(Debug, Serialize)]
+#[derive(Debug, Serialize, utoipa::ToSchema)]
 pub struct Health {
     control_store: &'static str,
     couchdb: &'static str,
@@ -86,7 +86,7 @@ async fn health(state: &AdminState) -> Health {
     }
 }
 
-#[derive(Debug, Serialize)]
+#[derive(Debug, Serialize, utoipa::ToSchema)]
 pub struct Overview {
     health: Health,
     /// Circuit breaker state; arrives with the breaker in M4.
@@ -97,6 +97,7 @@ pub struct Overview {
     online_devices: Vec<DeviceView>,
 }
 
+#[utoipa::path(get, path = "/api/overview", tag = "system", responses((status = 200, body = Overview), (status = "default", description = "Error", body = ErrorBody)))]
 pub async fn overview(State(state): State<Arc<AdminState>>) -> ApiResult<Json<Overview>> {
     let online_since = now_ms() - ONLINE_WINDOW_MS;
     let online = DeviceFilter {
@@ -118,7 +119,7 @@ pub async fn overview(State(state): State<Arc<AdminState>>) -> ApiResult<Json<Ov
     }))
 }
 
-#[derive(Debug, Serialize)]
+#[derive(Debug, Serialize, utoipa::ToSchema)]
 pub struct NodeCheck {
     section: &'static str,
     key: &'static str,
@@ -127,7 +128,7 @@ pub struct NodeCheck {
     ok: bool,
 }
 
-#[derive(Debug, Serialize)]
+#[derive(Debug, Serialize, utoipa::ToSchema)]
 pub struct CouchStatus {
     reachable: bool,
     version: Option<String>,
@@ -137,7 +138,7 @@ pub struct CouchStatus {
     node_config: Option<Vec<NodeCheck>>,
 }
 
-#[derive(Debug, Serialize)]
+#[derive(Debug, Serialize, utoipa::ToSchema)]
 pub struct SystemView {
     version: &'static str,
     config: Value,
@@ -188,12 +189,14 @@ async fn system_view(state: &AdminState) -> SystemView {
     }
 }
 
+#[utoipa::path(get, path = "/api/system", tag = "system", responses((status = 200, body = SystemView), (status = "default", description = "Error", body = ErrorBody)))]
 pub async fn system(State(state): State<Arc<AdminState>>) -> Json<SystemView> {
     Json(system_view(&state).await)
 }
 
 /// Starts a full reconciliation pass and reports the current state; the
 /// pass itself runs in the background.
+#[utoipa::path(post, path = "/api/system/check", tag = "system", responses((status = 200, description = "Full reconciliation started", body = SystemView), (status = "default", description = "Error", body = ErrorBody)))]
 pub async fn system_check(State(state): State<Arc<AdminState>>) -> Json<SystemView> {
     if let Some(handle) = &state.runtime.reconcile {
         handle.full_pass();
@@ -201,8 +204,9 @@ pub async fn system_check(State(state): State<Arc<AdminState>>) -> Json<SystemVi
     Json(system_view(&state).await)
 }
 
-#[derive(Debug, Deserialize)]
+#[derive(Debug, Deserialize, utoipa::IntoParams)]
 #[serde(deny_unknown_fields)]
+#[into_params(parameter_in = Query)]
 pub struct AlertQuery {
     open: Option<bool>,
     acked: Option<bool>,
@@ -210,6 +214,7 @@ pub struct AlertQuery {
     limit: Option<i64>,
 }
 
+#[utoipa::path(get, path = "/api/alerts", tag = "alerts", params(AlertQuery), responses((status = 200, body = Page<AlertRow>), (status = "default", description = "Error", body = ErrorBody)))]
 pub async fn list_alerts(
     State(state): State<Arc<AdminState>>,
     ApiQuery(query): ApiQuery<AlertQuery>,
@@ -229,6 +234,7 @@ pub async fn list_alerts(
     Ok(Json(Page::from_rows(rows, fetched, |a| &a.id)))
 }
 
+#[utoipa::path(post, path = "/api/alerts/{id}/ack", tag = "alerts", params(("id" = String, Path, description = "Alert ID")), responses((status = 200, body = AlertRow), (status = "default", description = "Error", body = ErrorBody)))]
 pub async fn ack_alert(
     State(state): State<Arc<AdminState>>,
     context: Context,
@@ -254,8 +260,9 @@ pub async fn ack_alert(
     Ok(Json(alert))
 }
 
-#[derive(Debug, Deserialize)]
+#[derive(Debug, Deserialize, utoipa::IntoParams)]
 #[serde(deny_unknown_fields)]
+#[into_params(parameter_in = Query)]
 pub struct AuditQuery {
     /// Inclusive, ms since the epoch.
     from: Option<i64>,
@@ -271,6 +278,7 @@ pub struct AuditQuery {
     limit: Option<i64>,
 }
 
+#[utoipa::path(get, path = "/api/audit", tag = "audit", params(AuditQuery), responses((status = 200, body = Page<AuditRow>), (status = "default", description = "Error", body = ErrorBody)))]
 pub async fn audit(
     State(state): State<Arc<AdminState>>,
     ApiQuery(query): ApiQuery<AuditQuery>,

@@ -29,7 +29,7 @@ pub struct VaultRow {
     pub created_at: i64,
 }
 
-#[derive(Debug, Clone, sqlx::FromRow, serde::Serialize)]
+#[derive(Debug, Clone, sqlx::FromRow, serde::Serialize, utoipa::ToSchema)]
 pub struct VaultSummary {
     pub id: String,
     pub user_id: String,

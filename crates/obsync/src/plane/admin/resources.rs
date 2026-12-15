@@ -17,7 +17,7 @@ use serde_json::Value;
 
 use super::{
     AdminState,
-    error::ApiError,
+    error::{ApiError, ErrorBody},
     extract::{ApiJson, ApiQuery, Context, nullable},
 };
 use crate::{
@@ -57,14 +57,15 @@ fn require_reauth(state: &AdminState, session: &Session) -> ApiResult<()> {
     }
 }
 
-#[derive(Debug, Deserialize)]
+#[derive(Debug, Deserialize, utoipa::IntoParams)]
 #[serde(deny_unknown_fields)]
+#[into_params(parameter_in = Query)]
 pub struct PageQuery {
     cursor: Option<String>,
     limit: Option<i64>,
 }
 
-#[derive(Debug, Clone, Copy, Deserialize)]
+#[derive(Debug, Clone, Copy, Deserialize, utoipa::ToSchema)]
 #[serde(rename_all = "snake_case")]
 pub enum StatusField {
     Active,
@@ -82,7 +83,7 @@ impl From<StatusField> for Status {
 
 // ---------------------------------------------------------------- admins
 
-#[derive(Debug, Deserialize)]
+#[derive(Debug, Deserialize, utoipa::ToSchema)]
 #[serde(deny_unknown_fields)]
 pub struct CreateAdminBody {
     username: String,
@@ -90,13 +91,14 @@ pub struct CreateAdminBody {
     password: Option<String>,
 }
 
-#[derive(Debug, Serialize)]
+#[derive(Debug, Serialize, utoipa::ToSchema)]
 pub struct CreatedAdmin {
     admin: AdminRow,
     /// Present only when generated; shown once.
     generated_password: Option<String>,
 }
 
+#[utoipa::path(get, path = "/api/admins", tag = "admins", responses((status = 200, body = Page<AdminRow>), (status = "default", description = "Error", body = ErrorBody)))]
 pub async fn list_admins(State(state): State<Arc<AdminState>>) -> ApiResult<Json<Page<AdminRow>>> {
     Ok(Json(Page {
         items: admins::list(&state.store).await?,
@@ -104,6 +106,7 @@ pub async fn list_admins(State(state): State<Arc<AdminState>>) -> ApiResult<Json
     }))
 }
 
+#[utoipa::path(post, path = "/api/admins", tag = "admins", request_body = CreateAdminBody, responses((status = 201, body = CreatedAdmin), (status = "default", description = "Error", body = ErrorBody)))]
 pub async fn create_admin(
     State(state): State<Arc<AdminState>>,
     context: Context,
@@ -127,6 +130,7 @@ pub async fn create_admin(
     Ok((StatusCode::CREATED, Json(created)).into_response())
 }
 
+#[utoipa::path(delete, path = "/api/admins/{id}", tag = "admins", params(("id" = String, Path, description = "Administrator ID")), responses((status = 204, description = "Deleted"), (status = "default", description = "Error", body = ErrorBody)))]
 pub async fn delete_admin(
     State(state): State<Arc<AdminState>>,
     context: Context,
@@ -146,6 +150,7 @@ pub async fn delete_admin(
 
 // ----------------------------------------------------------------- users
 
+#[utoipa::path(get, path = "/api/users", tag = "users", params(PageQuery), responses((status = 200, body = Page<UserSummary>), (status = "default", description = "Error", body = ErrorBody)))]
 pub async fn list_users(
     State(state): State<Arc<AdminState>>,
     ApiQuery(query): ApiQuery<PageQuery>,
@@ -155,7 +160,7 @@ pub async fn list_users(
     ))
 }
 
-#[derive(Debug, Deserialize)]
+#[derive(Debug, Deserialize, utoipa::ToSchema)]
 #[serde(deny_unknown_fields)]
 pub struct CreateUserBody {
     name: String,
@@ -163,6 +168,7 @@ pub struct CreateUserBody {
     note: Option<String>,
 }
 
+#[utoipa::path(post, path = "/api/users", tag = "users", request_body = CreateUserBody, responses((status = 201, body = UserSummary), (status = "default", description = "Error", body = ErrorBody)))]
 pub async fn create_user(
     State(state): State<Arc<AdminState>>,
     context: Context,
@@ -190,6 +196,7 @@ pub async fn create_user(
     Ok((StatusCode::CREATED, Json(user)).into_response())
 }
 
+#[utoipa::path(get, path = "/api/users/{id}", tag = "users", params(("id" = String, Path, description = "User ID")), responses((status = 200, body = UserSummary), (status = "default", description = "Error", body = ErrorBody)))]
 pub async fn get_user(
     State(state): State<Arc<AdminState>>,
     Path(id): Path<String>,
@@ -197,7 +204,7 @@ pub async fn get_user(
     Ok(Json(users::get(&state.store, &id).await?))
 }
 
-#[derive(Debug, Deserialize)]
+#[derive(Debug, Deserialize, utoipa::ToSchema)]
 #[serde(deny_unknown_fields)]
 pub struct UpdateUserBody {
     display_name: Option<String>,
@@ -206,6 +213,7 @@ pub struct UpdateUserBody {
     status: Option<StatusField>,
 }
 
+#[utoipa::path(patch, path = "/api/users/{id}", tag = "users", request_body = UpdateUserBody, params(("id" = String, Path, description = "User ID")), responses((status = 200, body = UserSummary), (status = "default", description = "Error", body = ErrorBody)))]
 pub async fn update_user(
     State(state): State<Arc<AdminState>>,
     context: Context,
@@ -223,6 +231,7 @@ pub async fn update_user(
     ))
 }
 
+#[utoipa::path(delete, path = "/api/users/{id}", tag = "users", params(("id" = String, Path, description = "User ID")), responses((status = 204, description = "Deleted"), (status = "default", description = "Error", body = ErrorBody)))]
 pub async fn delete_user(
     State(state): State<Arc<AdminState>>,
     context: Context,
@@ -238,7 +247,7 @@ pub async fn delete_user(
 
 /// CouchDB figures for a vault; absent while it has no database or when
 /// CouchDB cannot be reached.
-#[derive(Debug, Serialize)]
+#[derive(Debug, Serialize, utoipa::ToSchema)]
 pub struct VaultStats {
     doc_count: Option<u64>,
     doc_del_count: Option<u64>,
@@ -248,7 +257,7 @@ pub struct VaultStats {
     active_size: Option<u64>,
 }
 
-#[derive(Debug, Serialize)]
+#[derive(Debug, Serialize, utoipa::ToSchema)]
 pub struct VaultView {
     #[serde(flatten)]
     vault: VaultSummary,
@@ -284,14 +293,16 @@ fn stats_from(info: &Value) -> VaultStats {
     }
 }
 
-#[derive(Debug, Deserialize)]
+#[derive(Debug, Deserialize, utoipa::IntoParams)]
 #[serde(deny_unknown_fields)]
+#[into_params(parameter_in = Query)]
 pub struct VaultQuery {
     user_id: Option<String>,
     cursor: Option<String>,
     limit: Option<i64>,
 }
 
+#[utoipa::path(get, path = "/api/vaults", tag = "vaults", params(VaultQuery), responses((status = 200, body = Page<VaultView>), (status = "default", description = "Error", body = ErrorBody)))]
 pub async fn list_vaults(
     State(state): State<Arc<AdminState>>,
     ApiQuery(query): ApiQuery<VaultQuery>,
@@ -313,13 +324,14 @@ pub async fn list_vaults(
     }))
 }
 
-#[derive(Debug, Deserialize)]
+#[derive(Debug, Deserialize, utoipa::ToSchema)]
 #[serde(deny_unknown_fields)]
 pub struct CreateVaultBody {
     user_id: String,
     name: String,
 }
 
+#[utoipa::path(post, path = "/api/vaults", tag = "vaults", request_body = CreateVaultBody, responses((status = 202, description = "Created; provisioning", body = VaultView), (status = "default", description = "Error", body = ErrorBody)))]
 pub async fn create_vault(
     State(state): State<Arc<AdminState>>,
     context: Context,
@@ -339,6 +351,7 @@ pub async fn create_vault(
     Ok((StatusCode::ACCEPTED, Json(with_stats(&state, vault).await)).into_response())
 }
 
+#[utoipa::path(get, path = "/api/vaults/{id}", tag = "vaults", params(("id" = String, Path, description = "Vault ID")), responses((status = 200, body = VaultView), (status = "default", description = "Error", body = ErrorBody)))]
 pub async fn get_vault(
     State(state): State<Arc<AdminState>>,
     Path(id): Path<String>,
@@ -347,14 +360,14 @@ pub async fn get_vault(
     Ok(Json(with_stats(&state, vault).await))
 }
 
-#[derive(Debug, Clone, Copy, Deserialize)]
+#[derive(Debug, Clone, Copy, Deserialize, utoipa::ToSchema)]
 #[serde(rename_all = "snake_case")]
 pub enum VaultStateField {
     Ready,
     Disabled,
 }
 
-#[derive(Debug, Deserialize)]
+#[derive(Debug, Deserialize, utoipa::ToSchema)]
 #[serde(deny_unknown_fields)]
 pub struct UpdateVaultBody {
     name: Option<String>,
@@ -362,6 +375,7 @@ pub struct UpdateVaultBody {
     state: Option<VaultStateField>,
 }
 
+#[utoipa::path(patch, path = "/api/vaults/{id}", tag = "vaults", request_body = UpdateVaultBody, params(("id" = String, Path, description = "Vault ID")), responses((status = 200, body = VaultView), (status = "default", description = "Error", body = ErrorBody)))]
 pub async fn update_vault(
     State(state): State<Arc<AdminState>>,
     context: Context,
@@ -382,6 +396,7 @@ pub async fn update_vault(
     Ok(Json(with_stats(&state, vault).await))
 }
 
+#[utoipa::path(post, path = "/api/vaults/{id}/reset", tag = "vaults", params(("id" = String, Path, description = "Vault ID")), responses((status = 202, description = "Resetting", body = VaultView), (status = "default", description = "Error", body = ErrorBody)))]
 pub async fn reset_vault(
     State(state): State<Arc<AdminState>>,
     context: Context,
@@ -394,6 +409,7 @@ pub async fn reset_vault(
     Ok((StatusCode::ACCEPTED, Json(VaultView { vault, stats: None })).into_response())
 }
 
+#[utoipa::path(post, path = "/api/vaults/{id}/reconcile", tag = "vaults", params(("id" = String, Path, description = "Vault ID")), responses((status = 202, body = VaultView), (status = "default", description = "Error", body = ErrorBody)))]
 pub async fn reconcile_vault(
     State(state): State<Arc<AdminState>>,
     Path(id): Path<String>,
@@ -403,13 +419,14 @@ pub async fn reconcile_vault(
     Ok((StatusCode::ACCEPTED, Json(VaultView { vault, stats: None })).into_response())
 }
 
-#[derive(Debug, Deserialize)]
+#[derive(Debug, Deserialize, utoipa::ToSchema)]
 #[serde(deny_unknown_fields)]
 pub struct DeleteVaultBody {
     /// Must repeat the vault's name.
     confirm_name: String,
 }
 
+#[utoipa::path(delete, path = "/api/vaults/{id}", tag = "vaults", request_body = DeleteVaultBody, params(("id" = String, Path, description = "Vault ID")), responses((status = 202, description = "Deleting", body = VaultView), (status = "default", description = "Error", body = ErrorBody)))]
 pub async fn delete_vault(
     State(state): State<Arc<AdminState>>,
     context: Context,
@@ -431,7 +448,7 @@ pub async fn delete_vault(
 
 // --------------------------------------------------------------- devices
 
-#[derive(Debug, Serialize)]
+#[derive(Debug, Serialize, utoipa::ToSchema)]
 pub struct DeviceView {
     #[serde(flatten)]
     device: DeviceSummary,
@@ -448,7 +465,7 @@ impl From<DeviceSummary> for DeviceView {
 }
 
 /// What a person enters in Self-hosted LiveSync. Returned once only.
-#[derive(Debug, Serialize)]
+#[derive(Debug, Serialize, utoipa::ToSchema)]
 pub struct Connection {
     server_url: String,
     database: String,
@@ -456,7 +473,7 @@ pub struct Connection {
     password: String,
 }
 
-#[derive(Debug, Serialize)]
+#[derive(Debug, Serialize, utoipa::ToSchema)]
 pub struct DeviceWithConnection {
     device: DeviceView,
     connection: Connection,
@@ -479,8 +496,9 @@ async fn with_connection(
     })
 }
 
-#[derive(Debug, Deserialize)]
+#[derive(Debug, Deserialize, utoipa::IntoParams)]
 #[serde(deny_unknown_fields)]
+#[into_params(parameter_in = Query)]
 pub struct DeviceQuery {
     user_id: Option<String>,
     vault_id: Option<String>,
@@ -490,6 +508,7 @@ pub struct DeviceQuery {
     limit: Option<i64>,
 }
 
+#[utoipa::path(get, path = "/api/devices", tag = "devices", params(DeviceQuery), responses((status = 200, body = Page<DeviceView>), (status = "default", description = "Error", body = ErrorBody)))]
 pub async fn list_devices(
     State(state): State<Arc<AdminState>>,
     ApiQuery(query): ApiQuery<DeviceQuery>,
@@ -505,7 +524,7 @@ pub async fn list_devices(
     Ok(Json(page.map(DeviceView::from)))
 }
 
-#[derive(Debug, Clone, Copy, Deserialize)]
+#[derive(Debug, Clone, Copy, Deserialize, utoipa::ToSchema)]
 #[serde(rename_all = "snake_case")]
 pub enum AccessField {
     ReadWrite,
@@ -521,7 +540,7 @@ impl From<AccessField> for Access {
     }
 }
 
-#[derive(Debug, Deserialize)]
+#[derive(Debug, Deserialize, utoipa::ToSchema)]
 #[serde(deny_unknown_fields)]
 pub struct CreateDeviceBody {
     vault_id: String,
@@ -533,6 +552,7 @@ pub struct CreateDeviceBody {
     login: Option<String>,
 }
 
+#[utoipa::path(post, path = "/api/devices", tag = "devices", request_body = CreateDeviceBody, responses((status = 201, description = "Created; the connection info is shown only now", body = DeviceWithConnection), (status = "default", description = "Error", body = ErrorBody)))]
 pub async fn create_device(
     State(state): State<Arc<AdminState>>,
     context: Context,
@@ -571,6 +591,7 @@ pub async fn create_device(
     Ok((StatusCode::CREATED, Json(created)).into_response())
 }
 
+#[utoipa::path(get, path = "/api/devices/{id}", tag = "devices", params(("id" = String, Path, description = "Device ID")), responses((status = 200, body = DeviceView), (status = "default", description = "Error", body = ErrorBody)))]
 pub async fn get_device(
     State(state): State<Arc<AdminState>>,
     Path(id): Path<String>,
@@ -578,7 +599,7 @@ pub async fn get_device(
     Ok(Json(devices::get(&state.store, &id).await?.into()))
 }
 
-#[derive(Debug, Deserialize)]
+#[derive(Debug, Deserialize, utoipa::ToSchema)]
 #[serde(deny_unknown_fields)]
 pub struct UpdateDeviceBody {
     name: Option<String>,
@@ -586,6 +607,7 @@ pub struct UpdateDeviceBody {
     status: Option<StatusField>,
 }
 
+#[utoipa::path(patch, path = "/api/devices/{id}", tag = "devices", request_body = UpdateDeviceBody, params(("id" = String, Path, description = "Device ID")), responses((status = 200, body = DeviceView), (status = "default", description = "Error", body = ErrorBody)))]
 pub async fn update_device(
     State(state): State<Arc<AdminState>>,
     context: Context,
@@ -603,6 +625,7 @@ pub async fn update_device(
     Ok(Json(device.into()))
 }
 
+#[utoipa::path(post, path = "/api/devices/{id}/rotate-token", tag = "devices", params(("id" = String, Path, description = "Device ID")), responses((status = 200, description = "New token; the old one stops working", body = DeviceWithConnection), (status = "default", description = "Error", body = ErrorBody)))]
 pub async fn rotate_device_token(
     State(state): State<Arc<AdminState>>,
     context: Context,
@@ -619,6 +642,7 @@ pub async fn rotate_device_token(
     Ok(Json(with_connection(&state, issued).await?))
 }
 
+#[utoipa::path(delete, path = "/api/devices/{id}", tag = "devices", params(("id" = String, Path, description = "Device ID")), responses((status = 204, description = "Deleted"), (status = "default", description = "Error", body = ErrorBody)))]
 pub async fn delete_device(
     State(state): State<Arc<AdminState>>,
     context: Context,

@@ -82,7 +82,7 @@ impl Store {
     }
 }
 
-#[derive(Debug, Clone, sqlx::FromRow, serde::Serialize)]
+#[derive(Debug, Clone, sqlx::FromRow, serde::Serialize, utoipa::ToSchema)]
 pub struct AlertRow {
     pub id: String,
     pub kind: String,

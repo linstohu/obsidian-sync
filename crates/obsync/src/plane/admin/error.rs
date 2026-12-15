@@ -17,6 +17,21 @@ use crate::{
     store::StoreError,
 };
 
+/// The error envelope, as documented in the OpenAPI specification.
+#[derive(Debug, serde::Serialize, utoipa::ToSchema)]
+pub struct ErrorBody {
+    pub error: ErrorDetail,
+}
+
+#[derive(Debug, serde::Serialize, utoipa::ToSchema)]
+pub struct ErrorDetail {
+    /// Stable code the console localises, e.g. `invalid_credentials`.
+    pub code: String,
+    /// English, for troubleshooting only.
+    pub message: String,
+    pub details: Value,
+}
+
 #[derive(Debug, Clone)]
 pub struct ApiError {
     pub status: StatusCode,

@@ -16,7 +16,7 @@ use serde::{Deserialize, Serialize};
 
 use super::{
     AdminState,
-    error::ApiError,
+    error::{ApiError, ErrorBody},
     extract::{ApiJson, Context},
     guard::Client,
 };
@@ -104,7 +104,7 @@ pub async fn require_session(
     next.run(request).await
 }
 
-#[derive(Debug, Serialize)]
+#[derive(Debug, Serialize, utoipa::ToSchema)]
 pub struct Me {
     pub id: String,
     pub username: String,
@@ -112,7 +112,7 @@ pub struct Me {
     pub session: CurrentSession,
 }
 
-#[derive(Debug, Serialize)]
+#[derive(Debug, Serialize, utoipa::ToSchema)]
 pub struct CurrentSession {
     pub id: String,
     pub created_at: i64,
@@ -142,13 +142,15 @@ fn me(state: &AdminState, session: &Session) -> Me {
     }
 }
 
-#[derive(Debug, Deserialize)]
+#[derive(Debug, Deserialize, utoipa::ToSchema)]
 #[serde(deny_unknown_fields)]
 pub struct LoginBody {
     username: String,
     password: String,
 }
 
+#[utoipa::path(post, path = "/api/auth/login", tag = "auth", request_body = LoginBody,
+    responses((status = 200, description = "Logged in; sets the session cookie", body = Me), (status = "default", description = "Error", body = ErrorBody)), security(()))]
 pub async fn login(
     State(state): State<Arc<AdminState>>,
     context: Context,
@@ -163,6 +165,8 @@ pub async fn login(
     Ok(response)
 }
 
+#[utoipa::path(post, path = "/api/auth/logout", tag = "auth",
+    responses((status = 204, description = "Logged out; clears the session cookie"), (status = "default", description = "Error", body = ErrorBody)))]
 pub async fn logout(
     State(state): State<Arc<AdminState>>,
     context: Context,
@@ -174,6 +178,8 @@ pub async fn logout(
     Ok(response)
 }
 
+#[utoipa::path(get, path = "/api/auth/me", tag = "auth",
+    responses((status = 200, body = Me), (status = "default", description = "Error", body = ErrorBody)))]
 pub async fn current(
     State(state): State<Arc<AdminState>>,
     Extension(session): Extension<Session>,
@@ -181,12 +187,14 @@ pub async fn current(
     Json(me(&state, &session))
 }
 
-#[derive(Debug, Deserialize)]
+#[derive(Debug, Deserialize, utoipa::ToSchema)]
 #[serde(deny_unknown_fields)]
 pub struct ReauthBody {
     password: String,
 }
 
+#[utoipa::path(post, path = "/api/auth/reauth", tag = "auth", request_body = ReauthBody,
+    responses((status = 200, body = Me), (status = "default", description = "Error", body = ErrorBody)))]
 pub async fn reauth(
     State(state): State<Arc<AdminState>>,
     context: Context,
@@ -204,13 +212,15 @@ pub async fn reauth(
     Ok(Json(me(&state, &session)))
 }
 
-#[derive(Debug, Deserialize)]
+#[derive(Debug, Deserialize, utoipa::ToSchema)]
 #[serde(deny_unknown_fields)]
 pub struct PasswordBody {
     current_password: String,
     new_password: String,
 }
 
+#[utoipa::path(post, path = "/api/auth/password", tag = "auth", request_body = PasswordBody,
+    responses((status = 204, description = "Changed; other sessions ended"), (status = "default", description = "Error", body = ErrorBody)))]
 pub async fn change_password(
     State(state): State<Arc<AdminState>>,
     context: Context,
@@ -229,6 +239,8 @@ pub async fn change_password(
     Ok(StatusCode::NO_CONTENT)
 }
 
+#[utoipa::path(get, path = "/api/auth/sessions", tag = "auth",
+    responses((status = 200, body = Vec<SessionView>), (status = "default", description = "Error", body = ErrorBody)))]
 pub async fn sessions(
     State(state): State<Arc<AdminState>>,
     Extension(session): Extension<Session>,
@@ -236,6 +248,9 @@ pub async fn sessions(
     Ok(Json(state.auth.sessions(&session).await?))
 }
 
+#[utoipa::path(delete, path = "/api/auth/sessions/{id}", tag = "auth",
+    params(("id" = String, Path, description = "Public session ID")),
+    responses((status = 204, description = "Ended"), (status = "default", description = "Error", body = ErrorBody)))]
 pub async fn revoke_session(
     State(state): State<Arc<AdminState>>,
     context: Context,
@@ -249,10 +264,15 @@ pub async fn revoke_session(
     }
 }
 
+#[utoipa::path(get, path = "/api/security/lockouts", tag = "security",
+    responses((status = 200, body = Vec<LockoutView>), (status = "default", description = "Error", body = ErrorBody)))]
 pub async fn lockouts(State(state): State<Arc<AdminState>>) -> Json<Vec<LockoutView>> {
     Json(state.auth.lockouts())
 }
 
+#[utoipa::path(delete, path = "/api/security/lockouts/{key}", tag = "security",
+    params(("key" = String, Path, description = "Lockout key, e.g. `admin_login:<ip>`")),
+    responses((status = 204, description = "Lifted"), (status = "default", description = "Error", body = ErrorBody)))]
 pub async fn clear_lockout(
     State(state): State<Arc<AdminState>>,
     context: Context,

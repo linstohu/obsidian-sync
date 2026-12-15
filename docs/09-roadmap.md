@@ -14,11 +14,12 @@
 - **验收**：LiveSync 桌面端与移动端经 obsync 正常同步；CouchDB 没有映射任何端口
 - **验收结果**：参考部署经 HTTPS 反向代理，macOS 桌面端与手机均为 LiveSync 模式：新设备从服务器拉取完整 vault；双向编辑约 5–6 秒到达对端；两端空闲 5 分钟以上后实时同步仍然有效；CouchDB 未映射端口。验收中发现拉取时 `_changes` 带 `revs` 参数被拒，已修复（[04 §4.5](04-sync-plane.md)）
 
-### M2 · 管理面
+### M2 · 管理面（已实现，待部署验证）
 
 - 入口守卫（private / public）、管理员登录、会话、重新验证、CSRF、安全响应头、登录失败预算
 - 全部管理 API、审计、告警、SSE 事件
-- OpenAPI 生成
+- OpenAPI 生成：`obsync openapi`，规范提交在 `web/openapi.json`
+- 仓库删除也在 M2 实现（调和器已支持删除）
 
 ### M3 · 控制台
 

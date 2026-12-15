@@ -48,6 +48,8 @@ enum Command {
     Serve(ConfigArgs),
     /// Apply pending control store migrations and exit.
     Migrate(ConfigArgs),
+    /// Print the admin API's OpenAPI document (JSON) and exit.
+    Openapi,
     /// Manage administrators.
     Admin {
         #[command(flatten)]
@@ -97,6 +99,10 @@ pub async fn run() -> anyhow::Result<()> {
     match Cli::parse().command {
         Command::Serve(args) => serve(args).await,
         Command::Migrate(args) => migrate(args).await,
+        Command::Openapi => {
+            print!("{}", plane::admin::openapi::document()?);
+            Ok(())
+        }
         Command::Admin { config, command } => manage::admin(config, command).await,
         Command::User { config, command } => manage::user(config, command).await,
         Command::Vault { config, command } => manage::vault(config, command).await,

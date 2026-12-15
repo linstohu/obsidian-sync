@@ -15,7 +15,7 @@ pub struct NewDevice<'a> {
     pub access: &'a str,
 }
 
-#[derive(Debug, Clone, sqlx::FromRow, serde::Serialize)]
+#[derive(Debug, Clone, sqlx::FromRow, serde::Serialize, utoipa::ToSchema)]
 pub struct DeviceSummary {
     pub id: String,
     pub user_id: String,

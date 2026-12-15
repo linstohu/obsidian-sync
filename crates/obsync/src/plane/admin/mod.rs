@@ -11,6 +11,7 @@ pub mod error;
 pub mod events;
 mod extract;
 pub mod guard;
+pub mod openapi;
 mod ops;
 mod resources;
 mod serve;
