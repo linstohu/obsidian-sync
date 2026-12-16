@@ -59,6 +59,18 @@ admin.access = "private"，allowed_cidrs = ["192.168.1.0/24"]
 
 方式 C 下，8081 需要发布到局域网网卡上，做法见 §6.1 的“本地修改 compose”。经 VPN 或组网工具访问也属于 C，`allowed_cidrs` 填 VPN 分配给设备的网段。
 
+**D. 经 HTTPS 代理或隧道访问，但只给自己的设备用**（例如家用网关、组网工具提供的 HTTPS 域名）
+
+```
+自己的设备 ──443──▶ 代理 / 隧道 ──┬─ sync 域名  ──▶ obsync:8080
+                                 └─ admin 域名 ──▶ obsync:8081
+admin.access = "private"，trusted_proxies = [代理地址]，allowed_cidrs = [代理转发的客户端网段]，public_url = "https://admin 域名"
+```
+
+代理在另一台机器上时，8081 同样要发布到网卡上（§6.1）。`allowed_cidrs` 填的是代理在 `X-Forwarded-For` 中报告的客户端地址，不确定时按 §3.2 的“先观察再填写”确定。
+
+**不想手填**：在 `deploy/` 目录执行 `./init.sh`，回答几个问题，它按上面的方式生成 `config.toml`，需要时一并生成 `compose.override.yaml`（§4.2）。
+
 ## 2. 安装
 
 部署者只需要决定两件事：
@@ -78,7 +90,7 @@ admin.access = "private"，allowed_cidrs = ["192.168.1.0/24"]
 > $ docker compose logs obsync                    # 首次启动时显示一次初始管理员密码
 > ```
 >
-> 届时也可以用 `obsync init` 交互式生成 `config.toml` 与 `compose.yaml`（只生成配置，不生成机密；M5 实现）。
+> `config.toml` 也可以用 `obsync init` 回答问题生成（§4.2，现在从源码部署时用 `deploy/init.sh`）。
 
 ### 2.1 首次启动时自动生成的内容
 
@@ -131,7 +143,13 @@ cd obsidian-sync/deploy          # 之后的命令都在这个目录执行
 
 **第 2 步 · 生成配置**
 
-复制示例配置，把 `sync.public_url` 改成**设备访问同步服务的地址**。设备与服务端不在同一台机器时，填服务端的局域网 IP 或域名，不能填 `localhost`。下面的 `sed -i.bak` 在 Linux 与 macOS 上通用：
+最简单的方式是回答几个问题，自动生成（§4.2；第一次会先构建镜像，约 5～15 分钟）：
+
+```sh
+./init.sh
+```
+
+也可以手工生成：复制示例配置，把 `sync.public_url` 改成**设备访问同步服务的地址**。设备与服务端不在同一台机器时，填服务端的局域网 IP 或域名，不能填 `localhost`。下面的 `sed -i.bak` 在 Linux 与 macOS 上通用：
 
 ```sh
 cp config.example.toml config.toml
@@ -441,7 +459,7 @@ X-Forwarded-Proto: https
 | `obsync device rotate-token <login>` · `device list` | 轮换 token（旧 token 立即失效）/ 列出设备 |
 | `obsync migrate` | 只执行迁移（`serve` 启动时也会自动执行） |
 | `obsync version` | 版本与构建信息 |
-| `obsync init` | （M5，尚未实现）交互式生成 `config.toml` 与 `compose.yaml` |
+| `obsync init` | 交互式生成 `config.toml`，需要时生成 `compose.override.yaml`（§4.2）。用 `deploy/init.sh` 执行 |
 | `obsync doctor` | 只读地检查配置、机密、控制存储、CouchDB 连接与配置、仓库状态、CouchDB 是否从外部可达、监听地址（§4.1） |
 | `obsync backup <输出目录>` | 运行中生成控制存储的一致性快照与清单（§7.1）。完整备份用 `deploy/backup.sh` |
 | `obsync restore <备份目录>` | 服务停止时放回控制存储（§7.2）。完整恢复用 `deploy/restore.sh` |
@@ -502,6 +520,34 @@ warn  listeners      nothing accepts connections at 127.0.0.1:8081 (admin plane)
 | `listeners` | 连接 `sync.listen` 与 `admin.listen` | | 没有在监听：obsync 没有运行（用 `docker compose run` 执行时这是正常的） |
 
 **它不做什么**：不生成任何机密、不迁移控制存储、不创建管理员、不修改 CouchDB、不写审计；输出中只有文件路径与主密钥指纹，不含任何机密。`exposure` 只能从 `doctor` 运行的位置探测，结论是“从这里连不上”，不能证明从互联网连不上；部署后仍应按 §1 从外部确认一次。
+
+### 4.2 `init`：回答问题，生成配置
+
+**一句话**：`init` 把 §1.1 的四种部署方式变成几个问题，生成 `config.toml` 中最容易填错的几项；需要把 8081 发布到网卡上时，一并生成 `compose.override.yaml`。它只生成配置，不生成任何机密（机密在首次启动时生成，§2.1）。
+
+```sh
+./init.sh             # 在 deploy/ 目录执行；会先构建镜像
+./init.sh --force     # 已有 config.toml 时：先把它改名为 config.toml.bak.<时间>，再生成新的
+```
+
+`init.sh` 构建镜像后，以当前用户的身份在临时容器中运行 `obsync init --dir /out`（`deploy/` 挂载为 `/out`），并把本机的局域网地址作为默认值传给它（`--host-ip`）。直接用二进制时：`obsync init --dir deploy`。
+
+**问题与生成的配置**：
+
+| 问题 | 选项 | 生成 |
+|---|---|---|
+| 设备怎么访问同步服务（8080） | 局域网直连 | `sync.public_url = "http://<本机地址>:8080"`；提示移动端需要 HTTPS |
+| | 经 HTTPS 代理或隧道 | `sync.public_url` 为输入的 `https://` 地址；`sync.trusted_proxies` 见下 |
+| 管理员从哪里打开控制台（8081） | 只在本机或经 SSH 隧道（方式 A，推荐） | `private`，`allowed_cidrs = ["127.0.0.1/32", "172.31.253.1/32"]` |
+| | 局域网或 VPN 内直连（方式 C） | `private`，`allowed_cidrs` 为输入的网段（默认本机地址所在的 `/24`）；生成 override |
+| | 经 HTTPS 代理，只给自己的设备（方式 D） | `private`，`trusted_proxies` 为代理，`allowed_cidrs` 为输入的客户端网段，`public_url` 为输入的地址 |
+| | 经 HTTPS 代理，任何网络都可打开（方式 B） | `public`，`trusted_proxies` 为代理，`public_url` 为输入的 `https://` 地址 |
+| 代理在哪里（选了代理时） | 本机 | 代理地址为 compose 网关 `172.31.253.1/32`（代理应转发到 `127.0.0.1:8080` / `127.0.0.1:8081`） |
+| | 另一台机器 | 代理地址为输入的地址或网段；管理面经它访问时生成 override |
+
+其余配置项保持示例中的默认值与注释。生成前，`init` 用与启动相同的规则校验结果（§3.1），并显示摘要请你确认。
+
+**不会覆盖已有文件**：`config.toml` 已存在时拒绝（`--force` 先备份再生成）；`compose.override.yaml` 已存在时不改动它，而是显示需要的内容请你自己合并。生成后照常 `docker compose up -d --build`。
 
 ## 5. CouchDB 要求
 

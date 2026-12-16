@@ -1,6 +1,7 @@
 //! Command-line entry point. See `docs/08-deployment-operations.md` §4.
 
 mod doctor;
+mod init;
 mod manage;
 
 use std::{path::PathBuf, sync::Arc, time::Duration};
@@ -104,6 +105,19 @@ enum Command {
         #[arg(long)]
         force: bool,
     },
+    /// Ask how the deployment is reached and write config.toml (and
+    /// compose.override.yaml when needed). Writes no secrets.
+    Init {
+        /// Directory to write into (the reference deployment's deploy/).
+        #[arg(long, default_value = ".")]
+        dir: PathBuf,
+        /// This host's address, offered as the default answer.
+        #[arg(long)]
+        host_ip: Option<std::net::IpAddr>,
+        /// Move an existing config.toml aside instead of refusing.
+        #[arg(long)]
+        force: bool,
+    },
     /// Check the configuration, secrets, control store and CouchDB without
     /// changing anything; exits with 1 when a check fails.
     Doctor(ConfigArgs),
@@ -144,6 +158,11 @@ pub async fn run() -> anyhow::Result<()> {
             force,
         } => manage::restore(config, &backup, master_key.as_deref(), force).await,
         Command::Doctor(args) => doctor::main(&args.config).await,
+        Command::Init {
+            dir,
+            host_ip,
+            force,
+        } => init::main(&dir, host_ip, force),
         Command::Version => {
             println!("obsync {}", env!("CARGO_PKG_VERSION"));
             Ok(())

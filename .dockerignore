@@ -7,3 +7,4 @@ web/dist
 deploy/config.toml
 *.db
 *.db-*
+deploy/config.toml.bak.*
