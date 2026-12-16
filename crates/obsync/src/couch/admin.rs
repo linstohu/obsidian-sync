@@ -1,11 +1,7 @@
 //! Operations client using the CouchDB admin identity. Used only by the
 //! reconciler and the admin plane, never on the sync path.
 
-use std::{
-    collections::BTreeSet,
-    fmt,
-    time::{Duration, Instant},
-};
+use std::{collections::BTreeSet, fmt, time::Duration};
 
 use http::{HeaderValue, Method, StatusCode};
 use serde::{Deserialize, Serialize};
@@ -186,29 +182,6 @@ impl CouchAdmin {
             return Err(Self::unexpected(&Method::GET, &[], &response));
         }
         Ok(Self::parse::<Welcome>(&Method::GET, &[], &response)?.version)
-    }
-
-    /// Polls `GET /` until CouchDB answers with the admin credentials
-    /// accepted, or `timeout` elapses. Returns the version.
-    pub async fn wait_ready(&self, timeout: Duration) -> Result<String, CouchError> {
-        let deadline = Instant::now() + timeout;
-        let mut delay = Duration::from_millis(250);
-        loop {
-            match self.version().await {
-                Ok(version) => return Ok(version),
-                // The admin may be written moments after the port opens.
-                Err(error @ (CouchError::Unreachable { .. } | CouchError::AdminRejected))
-                | Err(error @ CouchError::Status { .. }) => {
-                    if Instant::now() + delay >= deadline {
-                        return Err(error);
-                    }
-                    tracing::debug!(%error, "waiting for CouchDB");
-                }
-                Err(error) => return Err(error),
-            }
-            tokio::time::sleep(delay).await;
-            delay = (delay * 2).min(Duration::from_secs(5));
-        }
     }
 
     /// Creates a database; `false` when it already existed.

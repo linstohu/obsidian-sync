@@ -148,6 +148,22 @@ export const en = {
   stream: {
     reconnecting: "Live updates interrupted. Reconnecting…",
   },
+  notReady: {
+    banner: "obsync is not ready yet, so devices cannot sync. {{reason}}",
+    title: "obsync is not ready",
+    body: "Devices get “service unavailable” until this is resolved. obsync keeps retrying and continues by itself; no restart is needed.",
+    details: "Details",
+    hint: "Next step",
+    starting: "obsync is starting.",
+    reconciling: "Vaults are being brought up to date for the first time.",
+    couchdb_name_resolution: "The CouchDB host name cannot be resolved.",
+    couchdb_refused: "Nothing is listening at the CouchDB address.",
+    couchdb_timeout: "CouchDB does not answer in time.",
+    couchdb_admin_rejected: "CouchDB rejects obsync's administrator credentials.",
+    couchdb_unsupported_version: "The CouchDB version is too old.",
+    couchdb_unreachable: "CouchDB cannot be reached.",
+    unknown: "Unknown cause ({{code}}).",
+  },
   banner: {
     couchdb: "CouchDB is unavailable. Devices cannot sync until it is back.",
     breaker:

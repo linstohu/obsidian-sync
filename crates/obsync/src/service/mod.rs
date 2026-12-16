@@ -9,6 +9,7 @@ pub mod backup;
 pub mod device_auth;
 pub mod devices;
 pub mod events;
+pub mod readiness;
 pub mod sync_activity;
 pub mod sync_auth_budget;
 pub mod sync_breaker;

@@ -46,6 +46,7 @@ use crate::{
     reconcile,
     service::{
         device_auth::{AuthFailure, AuthenticatedDevice, DeviceAuthenticator},
+        readiness::Readiness,
         sync_activity::SyncActivity,
         sync_auth_budget::SyncAuthGuard,
         sync_breaker::SyncBreaker,
@@ -80,6 +81,8 @@ pub struct SyncState {
     /// Request, duration and byte metrics; `None` in tests that do not
     /// look at them.
     pub metrics: Option<Arc<Metrics>>,
+    /// Until ready, nothing is forwarded (docs/02 §4.5).
+    pub readiness: Arc<Readiness>,
     /// Answered as `uuid` on `GET /`; see [`server_uuid`].
     pub server_uuid: String,
 }
@@ -238,6 +241,9 @@ async fn dispatch(
     match allowed.route {
         Route::ServerInfo => return respond::welcome(&state.server_uuid),
         Route::DbCreate => return respond::file_exists(),
+        // Before obsync is ready, CouchDB may be unreachable and the vault
+        // not yet reconciled: forward nothing, and leave the breaker alone.
+        _ if !state.readiness.is_ready() => return respond::unavailable(RETRY_AFTER_SECS),
         Route::DbReset => {
             let request_id = request
                 .extensions()

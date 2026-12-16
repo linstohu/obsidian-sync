@@ -54,6 +54,7 @@ import {
 import { startEventStream, useStreamStatus } from "@/events/stream";
 import { setLanguage } from "@/i18n";
 import { LANGUAGES, type Language } from "@/i18n/resources";
+import { notReadyReason } from "@/lib/describe";
 import { setTheme, THEMES, type Theme, useTheme } from "@/lib/theme";
 import { useUsersBrief } from "@/pages/vaults";
 
@@ -213,9 +214,19 @@ function Banners() {
   const { t } = useTranslation();
   const stream = useStreamStatus();
   const overview = useQuery(overviewQuery).data;
+  const notReady = overview?.health.not_ready;
   return (
     <>
-      {overview?.health.couchdb === "unavailable" && (
+      {notReady && (
+        <div
+          role="alert"
+          className="flex items-center gap-2 bg-destructive px-4 py-2 text-sm text-white"
+        >
+          <TriangleAlertIcon className="size-4 shrink-0" />
+          {t("notReady.banner", { reason: notReadyReason(notReady.code) })}
+        </div>
+      )}
+      {!notReady && overview?.health.couchdb === "unavailable" && (
         <div
           role="alert"
           className="flex items-center gap-2 bg-destructive px-4 py-2 text-sm text-white"

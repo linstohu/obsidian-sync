@@ -6,7 +6,7 @@ import { api, call } from "@/api/client";
 import { systemQuery } from "@/api/queries";
 import { ErrorAlert } from "@/components/error-alert";
 import { PageHeader } from "@/components/page-header";
-import { Alert, AlertDescription } from "@/components/ui/alert";
+import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
@@ -19,6 +19,7 @@ import {
   TableHeader,
   TableRow,
 } from "@/components/ui/table";
+import { notReadyReason } from "@/lib/describe";
 import { useAction } from "@/lib/use-action";
 
 /** `{a: {b: 1}}` → `[["a.b", "1"]]`, for showing the configuration. */
@@ -100,6 +101,26 @@ export function SystemPage() {
           )}
         </CardContent>
       </Card>
+      {system.data.not_ready && (
+        <Alert variant="destructive">
+          <CircleAlertIcon />
+          <AlertTitle>{t("notReady.title")}</AlertTitle>
+          <AlertDescription>
+            <p className="font-medium">{notReadyReason(system.data.not_ready.code)}</p>
+            <p>{t("notReady.body")}</p>
+            <dl className="mt-2 grid gap-1 text-xs">
+              <dt className="text-muted-foreground">{t("notReady.details")}</dt>
+              <dd className="font-mono break-all">{system.data.not_ready.message}</dd>
+              {system.data.not_ready.hint && (
+                <>
+                  <dt className="text-muted-foreground">{t("notReady.hint")}</dt>
+                  <dd className="font-mono break-all">{system.data.not_ready.hint}</dd>
+                </>
+              )}
+            </dl>
+          </AlertDescription>
+        </Alert>
+      )}
       {couchdb.node_config && (
         <Card>
           <CardHeader>

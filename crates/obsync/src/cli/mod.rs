@@ -3,25 +3,25 @@
 mod doctor;
 mod init;
 mod manage;
+mod startup;
 
-use std::{path::PathBuf, sync::Arc, time::Duration};
+use std::{path::PathBuf, sync::Arc};
 
 use anyhow::Context as _;
 use clap::{Args, Parser, Subcommand};
 
-use url::Url;
 use zeroize::Zeroizing;
 
 use crate::{
     bootstrap::{self, AdminBootstrap, InitialAdmin, Provenance},
     config::Config,
-    couch::{CouchAdmin, CouchError, forward::Upstream},
+    couch::{CouchAdmin, forward::Upstream},
     crypto::{PasswordHasher, random},
     observe::{self, metrics::Metrics},
     plane, reconcile,
     service::{
         Actor, admin_auth::AdminAuth, audit_retention::AuditRetention,
-        device_auth::DeviceAuthenticator, sync_activity::SyncActivity,
+        device_auth::DeviceAuthenticator, readiness::Readiness, sync_activity::SyncActivity,
         sync_auth_budget::SyncAuthGuard, sync_breaker::SyncBreaker, sync_limits::DeviceLimits,
     },
     store::{MasterKeyCheck, MigrationReport, Store},
@@ -33,9 +33,6 @@ const ENV_ADMIN_USERNAME: &str = "OBSYNC_ADMIN_USERNAME";
 const ENV_ADMIN_PASSWORD: &str = "OBSYNC_ADMIN_PASSWORD";
 const ENV_ADMIN_PASSWORD_FILE: &str = "OBSYNC_ADMIN_PASSWORD_FILE";
 const DEFAULT_ADMIN_USERNAME: &str = "admin";
-
-/// How long `serve` waits for CouchDB to accept the admin credentials.
-const COUCHDB_STARTUP_TIMEOUT: Duration = Duration::from_secs(120);
 
 #[derive(Debug, Parser)]
 #[command(
@@ -300,26 +297,17 @@ async fn serve(args: ConfigArgs) -> anyhow::Result<()> {
         &couchdb_password,
     )?;
     drop(couchdb_password);
-    tracing::info!(url = %config.couchdb.url, "waiting for CouchDB");
-    let version = couch
-        .wait_ready(COUCHDB_STARTUP_TIMEOUT)
-        .await
-        .map_err(|error| couchdb_not_ready(error, &config.couchdb.url))?;
-    anyhow::ensure!(
-        reconcile::version_supported(&version),
-        "CouchDB {version} is not supported; {}.{} or newer is required",
-        reconcile::MIN_COUCHDB_VERSION.0,
-        reconcile::MIN_COUCHDB_VERSION.1,
-    );
-    tracing::info!(version, "CouchDB is ready");
 
+    // CouchDB is not a precondition for listening (docs/02 §4.5): the
+    // reconciler task waits for it after the listeners are open.
+    let readiness = Arc::new(Readiness::new());
     let master_key = Arc::new(master_key);
     let couch_for_admin = couch.clone();
+    let couch_for_startup = couch.clone();
     let reconciler = reconcile::Reconciler::new(store.clone(), couch, Arc::clone(&master_key));
     let metrics = Arc::new(Metrics::new());
     let (runner, reconcile_handle) = reconcile::Runner::new(reconciler);
-    let mut runner = runner.with_metrics(Arc::clone(&metrics));
-    runner.full_pass().await;
+    let runner = runner.with_metrics(Arc::clone(&metrics));
 
     let activity = SyncActivity::new(store.clone());
     let sync_auth = Arc::new(SyncAuthGuard::new(store.clone(), &config.sync.auth_budget));
@@ -338,6 +326,7 @@ async fn serve(args: ConfigArgs) -> anyhow::Result<()> {
         max_request_body: config.sync.max_request_body.as_u64(),
         server_uuid: plane::sync::server_uuid(&installation_id),
         metrics: Some(Arc::clone(&metrics)),
+        readiness: Arc::clone(&readiness),
     });
 
     let admin_state = Arc::new(plane::admin::AdminState::new(
@@ -353,12 +342,12 @@ async fn serve(args: ConfigArgs) -> anyhow::Result<()> {
             sync_activity: Arc::clone(&activity),
             sync_limits: limits,
             metrics,
+            readiness: Arc::clone(&readiness),
         },
     ));
 
     // Background tasks stop when `stop` turns true or is dropped.
     let (stop, stopped) = tokio::sync::watch::channel(false);
-    let reconciler_task = tokio::spawn(runner.run(stopped.clone()));
     let activity_task = tokio::spawn(activity.run(stopped.clone()));
     let retention_task = tokio::spawn(
         AuditRetention::new(store.clone(), config.storage.audit_retention).run(stopped.clone()),
@@ -378,6 +367,13 @@ async fn serve(args: ConfigArgs) -> anyhow::Result<()> {
         "obsync started",
     );
     record_start(&store, &config, &installation_id, &warnings).await;
+    let reconciler_task = tokio::spawn(startup::run(
+        couch_for_startup,
+        config.couchdb.url.clone(),
+        readiness,
+        runner,
+        stop.subscribe(),
+    ));
 
     let served = bound
         .serve(&config, sync_state, Arc::clone(&admin_state), async move {
@@ -400,16 +396,6 @@ async fn serve(args: ConfigArgs) -> anyhow::Result<()> {
     store.close().await;
     tracing::info!("obsync stopped");
     Ok(())
-}
-
-/// The startup error when CouchDB never became ready: the cause in words
-/// and what to do next (docs/08 §3.1), with the original error as source.
-fn couchdb_not_ready(error: CouchError, url: &Url) -> anyhow::Error {
-    let message = match doctor::diagnose_couchdb(&error, url) {
-        Some((cause, hint)) => format!("CouchDB did not become ready: {cause}\n  hint: {hint}"),
-        None => "CouchDB did not become ready".to_owned(),
-    };
-    anyhow::Error::new(error).context(message)
 }
 
 /// Reads the initial administrator settings from the environment.
@@ -492,57 +478,14 @@ async fn shutdown_signal() {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::couch::Unreachable;
+    use crate::couch::{CouchError, Unreachable};
+    use url::Url;
 
     fn unreachable(kind: Unreachable) -> CouchError {
         CouchError::Unreachable {
             kind,
             detail: "GET /: test".to_owned(),
         }
-    }
-
-    #[test]
-    fn startup_errors_name_the_cause_and_the_next_step() {
-        let url = Url::parse("http://couchdb:5984").unwrap();
-        let message = |error: CouchError| format!("{:#}", couchdb_not_ready(error, &url));
-
-        let dns = message(unreachable(Unreachable::NameResolution));
-        assert!(
-            dns.starts_with(
-                "CouchDB did not become ready: the host name `couchdb` cannot be resolved\n  hint: "
-            ),
-            "{dns}"
-        );
-        assert!(
-            dns.contains("docker compose down && docker compose up -d"),
-            "{dns}"
-        );
-        // The original error stays in the chain.
-        assert!(dns.contains("CouchDB is unreachable (name resolution failed): GET /: test"));
-
-        let refused = message(unreachable(Unreachable::Refused));
-        assert!(
-            refused.contains("nothing is listening at couchdb:5984"),
-            "{refused}"
-        );
-        let timeout = message(unreachable(Unreachable::Timeout));
-        assert!(
-            timeout.contains("couchdb:5984 did not answer in time"),
-            "{timeout}"
-        );
-        let rejected = message(CouchError::AdminRejected);
-        assert!(
-            rejected.contains("rejected the obsync admin credentials"),
-            "{rejected}"
-        );
-        assert!(rejected.contains("hint:"), "{rejected}");
-
-        let other = message(unreachable(Unreachable::Other));
-        assert!(
-            other.starts_with("CouchDB did not become ready: CouchDB is unreachable"),
-            "{other}"
-        );
-        assert!(!other.contains("hint:"), "{other}");
     }
 
     #[tokio::test]

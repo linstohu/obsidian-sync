@@ -121,7 +121,7 @@ admin.access = "private"，trusted_proxies = [代理地址]，allowed_cidrs = [�
 
 - **两个服务**：`obsync`（镜像由仓库根目录的 `Dockerfile` 构建）与官方 `couchdb:3.5`。
 - **CouchDB 不发布任何端口**，只在 `backend` 网络上被 obsync 访问。
-- **启动顺序**：obsync 必须先于 CouchDB 启动，因为它负责生成 CouchDB 管理员密码。CouchDB 容器用 `sh -c` 等待共享卷中的密码文件出现，再交给官方入口脚本（`tini -- /docker-entrypoint.sh`）完成初始化。obsync 在连接 CouchDB 时最多等待 120 秒，在此之前不监听任何端口。
+- **启动顺序**：obsync 必须先于 CouchDB 启动，因为它负责生成 CouchDB 管理员密码。CouchDB 容器用 `sh -c` 等待共享卷中的密码文件出现，再交给官方入口脚本（`tini -- /docker-entrypoint.sh`）完成初始化。obsync 先开始监听，再在后台等待 CouchDB；等待期间同步面返回 `503`，控制台可以打开并显示原因（[02 §4.5](02-architecture.md)）。
 - **三个命名卷**：`obsync-data`（控制存储与主密钥）、`obsync-secrets`（与 CouchDB 共享，CouchDB 只读挂载）、`couchdb-data`（笔记数据）。
 - **端口**：同步面 `8080` 对外发布；管理面 `8081` 只发布到本机回环地址。
 - **固定网段**：`backend` 网络固定为 `172.31.253.0/24`，网关 `172.31.253.1`，这样 `allowed_cidrs` 才能事先写好（§1.1）。
@@ -185,9 +185,9 @@ docker compose ps            # 两个容器都应是 running，couchdb 不应是
 docker compose logs obsync
 ```
 
-日志中依次出现 `CouchDB is ready` 与 `obsync started` 即启动完成。`initial administrator created` 一段里有初始管理员密码，**只显示这一次**，先记下来。
+日志中依次出现 `obsync started`（开始监听）、`CouchDB is ready` 与 `obsync ready` 即启动完成。`initial administrator created` 一段里有初始管理员密码，**只显示这一次**，先记下来。
 
-没有出现 `obsync started`？对照 [10 §1](10-faq.md) 排查。
+没有出现 `obsync ready`？看 `CouchDB is not ready` 那几行给出的原因与 `hint`（§3.1），或执行 `./obsync doctor`；也可以对照 [10 §1](10-faq.md) 排查。
 
 **第 5 步 · 登录控制台，添加设备**
 
@@ -241,7 +241,7 @@ docker compose down -v
 OS monotonic time stepped backwards!
 ```
 
-obsync 日志中随之出现 `CouchDB did not become ready`。
+obsync 日志中随之反复出现 `CouchDB is not ready`。
 
 **原因**：CouchDB 运行在 Erlang 虚拟机上。Erlang 每次读取操作系统的单调时钟都会检查它是否倒退，发现倒退立即中止进程；该检查在 Erlang 编译时固定启用（`erl_time.h` 中的 `ERTS_CHECK_MONOTONIC_TIME`），没有运行参数可以关闭。macOS 上的容器运行在一个 Linux 虚拟机中，当这个虚拟机的时钟源是不稳定的 `tsc` 时，单调时钟会出现亚毫秒级的倒退，CouchDB 随即崩溃。这是宿主环境的限制，修改 obsync 或 CouchDB 的配置都无法绕过。
 
@@ -346,7 +346,7 @@ format            = "json"                        # 或 "pretty"
 
 ### 3.1 启动校验
 
-**一句话**：配置有错时，obsync 在启动时就退出并说明原因，而不是带着错误配置运行。看到容器反复重启，先看 `docker compose logs obsync` 的最后几行。
+**一句话**：配置有错时，obsync 在启动时就退出并说明原因，而不是带着错误配置运行。看到容器反复重启，先看 `docker compose logs obsync` 的最后几行。CouchDB 的问题不会让 obsync 退出：它照常监听，并在日志、控制台与 `/readyz` 中说明原因（见下文）。
 
 以下情况**拒绝启动**：
 
@@ -360,17 +360,18 @@ format            = "json"                        # 或 "pretty"
 | 主密钥 | 文件内容不是 32 字节的 Base64 编码，或与控制存储中的校验值不匹配；文件缺失，但控制存储已经记录过主密钥 |
 | 机密文件 | 文件存在但为空 |
 | 初始管理员 | 需要创建初始管理员，但部署者设定的用户名或密码不满足策略 |
-| CouchDB | `couchdb.url` 不是 `http://`（CouchDB 只在内部网络访问）；120 秒内没有就绪，或拒绝管理员凭据（例如密码文件被替换，而 CouchDB 已用旧密码初始化）；版本低于 3.3 |
+| CouchDB | `couchdb.url` 不是 `http://`（CouchDB 只在内部网络访问） |
 
-**连接 CouchDB 失败时**：obsync 最多等待 120 秒，期间不监听任何端口（[02 §4.5](02-architecture.md)）。超时后退出，错误的第一行说明原因，第二行 `hint:` 给出下一步：
+**CouchDB 未就绪时**：obsync 照常监听，在后台一直重试（[02 §4.5](02-architecture.md)），期间同步面返回 `503`。出现新原因时日志立即写一条 `CouchDB is not ready: <原因>`（warn，带 `reason` 代码与 `hint`），同一个原因每 60 秒最多写一次。启动后的前 30 秒同样的内容按 info 记录为 `CouchDB is not ready yet`：正常启动时 CouchDB 也需要几秒，出现一两条属于正常；控制台的系统页、`/readyz` 与 `doctor` 显示同样的原因。CouchDB 恢复后自动完成第一次调和，日志出现 `obsync ready`，不需要重启 obsync。
 
-| 原因（错误第一行） | 常见情况 | `hint:` 建议 |
+| 原因（`reason` 代码 / 日志中的说明） | 常见情况 | `hint` 建议 |
 |---|---|---|
-| `the host name … cannot be resolved` | 容器之间的 DNS 出了问题，例如只重建了 obsync（§6.1）；或 `couchdb.url` 中的主机名写错 | 确认两个容器在同一网络；用 compose 时整体重建（`docker compose down && docker compose up -d`） |
-| `nothing is listening at …` | CouchDB 没有运行，或仍在反复重启（§2.4） | 查看 `docker compose ps` 与 `docker compose logs couchdb` |
-| `… did not answer in time` | CouchDB 容器已停止（compose 中解析已停止容器的名称可能一直等待，而不是立即失败）、仍在启动或过载，或防火墙丢弃了连接 | 查看 `docker compose ps`、CouchDB 日志与主机防火墙 |
-| `CouchDB rejected the obsync admin credentials` | 密码文件被替换，而 CouchDB 容器仍按旧密码创建（§7.3） | 整体重建，让 CouchDB 容器按当前密码文件重新创建 |
-| 其他（如 `connection reset`） | 网络异常 | 原始错误见 `Caused by:` |
+| `couchdb_name_resolution`：`the host name … cannot be resolved` | 容器之间的 DNS 出了问题，例如只重建了 obsync（§6.1）；或 `couchdb.url` 中的主机名写错 | 确认两个容器在同一网络；用 compose 时整体重建（`docker compose down && docker compose up -d`） |
+| `couchdb_refused`：`nothing is listening at …` | CouchDB 没有运行，或仍在反复重启（§2.4） | 查看 `docker compose ps` 与 `docker compose logs couchdb` |
+| `couchdb_timeout`：`… did not answer in time` | CouchDB 容器已停止（compose 中解析已停止容器的名称可能一直等待，而不是立即失败）、仍在启动或过载，或防火墙丢弃了连接 | 查看 `docker compose ps`、CouchDB 日志与主机防火墙 |
+| `couchdb_admin_rejected`：`CouchDB rejected the obsync admin credentials` | 密码文件被替换，而 CouchDB 容器仍按旧密码创建（§7.3） | 整体重建，让 CouchDB 容器按当前密码文件重新创建 |
+| `couchdb_unsupported_version`：`CouchDB … is not supported` | CouchDB 版本低于 3.3 | 换用 3.3 及以上版本（参考 compose 固定为 3.5） |
+| `couchdb_unreachable`：其他（如 `connection reset`） | 网络异常 | 日志中附原始错误 |
 
 以下情况**启动但告警**：
 
@@ -591,7 +592,7 @@ warn  listeners      nothing accepts connections at 127.0.0.1:8081 (admin plane)
 git pull
 docker compose down            # 不要加 -v
 docker compose up -d --build
-docker compose logs -f obsync  # 出现 obsync started 后按 Ctrl+C
+docker compose logs -f obsync  # 出现 obsync ready 后按 Ctrl+C
 ```
 
 **确认两个入口都在监听**（在部署机器上执行；返回任意 HTTP 状态码即可，`000` 表示没有在监听）：
@@ -604,16 +605,10 @@ curl -s -o /dev/null -w 'admin %{http_code}\n' http://127.0.0.1:8081/
 **为什么要 `down` 再 `up`**：项目已在运行时，`up -d --build` 只重建发生变化的服务，通常只有 obsync，`backend` 网络与 CouchDB 容器保持原样。实际部署中出现过这样的情况：运行了数小时的网络与 CouchDB 保持不动，只有 obsync 被重建，新容器无法经 Docker 内置 DNS 解析 `couchdb`，日志反复出现
 
 ```
-Error: CouchDB did not become ready: the host name `couchdb` cannot be resolved
-  hint: obsync and CouchDB must share a network. With docker compose, recreate the whole project: docker compose down && docker compose up -d (docs/08 §6.1)
-
-Caused by:
-    CouchDB is unreachable (name resolution failed): GET /: client error (Connect): dns error: failed to lookup address information: Temporary failure in name resolution
+WARN obsync::cli: CouchDB is not ready: the host name `couchdb` cannot be resolved reason="couchdb_name_resolution" hint="obsync and CouchDB must share a network. With docker compose, recreate the whole project: docker compose down && docker compose up -d (docs/08 §6.1)"
 ```
 
-（这是加入原因分类之后的输出；之前的版本只有 `CouchDB did not become ready` 与 `Caused by:` 两行。）
-
-obsync 在连上 CouchDB 并完成第一次调和之后才绑定监听（[02 §4.5](02-architecture.md)），连不上时等待 120 秒后退出、由 Docker 重启，于是同步与管理入口同时不可用，看起来像网络不通。两个容器此时都在同一个网络中，`down` 后再 `up` 即恢复；确切原因没有查明。整体重建的停机时间与只重建 obsync 相当，所以统一采用这种方式。若整体重建后仍出现上述错误，问题在宿主机的 Docker 网络（例如防火墙规则影响了容器 DNS），可以借用 busybox 在 obsync 的网络命名空间中排查（obsync 镜像没有 shell）：
+（之前的版本在这种情况下等待 120 秒后退出、由 Docker 重启，同步与管理入口同时不可用，看起来像网络不通，日志为 `CouchDB did not become ready`。现在 obsync 保持运行，控制台可以打开并显示原因，同步面返回 `503`，见 [02 §4.5](02-architecture.md)。）两个容器此时都在同一个网络中，`down` 后再 `up` 即恢复；确切原因没有查明。整体重建的停机时间与只重建 obsync 相当，所以统一采用这种方式。若整体重建后仍出现上述错误，问题在宿主机的 Docker 网络（例如防火墙规则影响了容器 DNS），可以借用 busybox 在 obsync 的网络命名空间中排查（obsync 镜像没有 shell）：
 
 ```sh
 docker run --rm --network container:obsync-obsync-1 busybox nslookup couchdb 127.0.0.11

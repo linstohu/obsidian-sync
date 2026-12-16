@@ -667,6 +667,7 @@ export interface components {
         Health: {
             control_store: string;
             couchdb: string;
+            not_ready?: components["schemas"]["NotReady"] | null;
         };
         LockoutView: {
             /** @description `admin_login:<ip>`. */
@@ -692,6 +693,18 @@ export interface components {
             key: string;
             ok: boolean;
             section: string;
+        };
+        /** @description Why obsync is not ready yet. */
+        NotReady: {
+            /** @description Stable code for the console, e.g. `couchdb_name_resolution`. */
+            code: string;
+            /** @description The next step in English, when there is one. */
+            hint?: string | null;
+            /**
+             * @description The cause in English, e.g. "the host name `couchdb` cannot be
+             *     resolved".
+             */
+            message: string;
         };
         Overview: {
             /** @description The sync plane's circuit breaker. */
@@ -834,6 +847,7 @@ export interface components {
         SystemView: {
             config: unknown;
             couchdb: components["schemas"]["CouchStatus"];
+            not_ready?: components["schemas"]["NotReady"] | null;
             version: string;
         };
         UpdateDeviceBody: {

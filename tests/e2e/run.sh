@@ -46,10 +46,12 @@ export OBSYNC_CONFIG="$work/config.toml"
 "$obsync" serve > "$work/serve.log" 2>&1 &
 pid=$!
 trap 'kill "$pid" 2>/dev/null || true; wait "$pid" 2>/dev/null || true; echo "logs: $work/serve.log"' EXIT
-for _ in $(seq 1 60); do
-  curl -fs -o /dev/null http://127.0.0.1:18081/healthz && break
+# Listening comes before CouchDB is ready (docs/02 §4.5): wait for both.
+for _ in $(seq 1 120); do
+  grep -q "obsync ready" "$work/serve.log" && break
   sleep 0.5
 done
+grep -q "obsync ready" "$work/serve.log" || { echo "obsync did not become ready" >&2; exit 1; }
 
 "$obsync" user create e2e > /dev/null
 "$obsync" vault create Notes > /dev/null

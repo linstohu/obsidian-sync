@@ -48,7 +48,7 @@ use crate::{
     plane::{Plane, net},
     reconcile,
     service::{
-        admin_auth::AdminAuth, events::EventBus, sync_activity::SyncActivity,
+        admin_auth::AdminAuth, events::EventBus, readiness::Readiness, sync_activity::SyncActivity,
         sync_auth_budget::SyncAuthGuard, sync_breaker::SyncBreaker, sync_limits::DeviceLimits,
     },
     store::Store,
@@ -71,6 +71,8 @@ pub struct AdminRuntime {
     pub sync_activity: Arc<SyncActivity>,
     pub sync_limits: Arc<DeviceLimits>,
     pub metrics: Arc<Metrics>,
+    /// Whether CouchDB is ready and the first reconciliation done.
+    pub readiness: Arc<Readiness>,
 }
 
 /// Everything the admin plane needs at runtime.
@@ -239,20 +241,22 @@ async fn readyz(
         Some(couch) => couch.version().await.is_ok(),
         None => true,
     };
-    let status = if store_ok && couch_ok {
+    let not_ready = state.runtime.readiness.reason();
+    let status = if store_ok && couch_ok && not_ready.is_none() {
         StatusCode::OK
     } else {
         StatusCode::SERVICE_UNAVAILABLE
     };
     let check = |ok: bool| if ok { "ok" } else { "unavailable" };
-    Ok((
-        status,
-        Json(json!({
-            "status": if status == StatusCode::OK { "ready" } else { "not_ready" },
-            "checks": { "control_store": check(store_ok), "couchdb": check(couch_ok) },
-        })),
-    )
-        .into_response())
+    let mut body = json!({
+        "status": if status == StatusCode::OK { "ready" } else { "not_ready" },
+        "checks": { "control_store": check(store_ok), "couchdb": check(couch_ok) },
+    });
+    if let Some(reason) = not_ready {
+        body["reason"] = json!(reason.code);
+        body["message"] = json!(reason.message);
+    }
+    Ok((status, Json(body)).into_response())
 }
 
 /// `/readyz` and `/metrics`: a session, or a client in

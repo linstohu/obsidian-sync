@@ -4,15 +4,20 @@ import { api, call } from "./client";
 // Query keys start with the resource name: the event stream invalidates by
 // that prefix (src/events/stream.ts).
 
+// Becoming ready emits no event: poll until it happens (docs/02 §4.5).
+const NOT_READY_POLL_MS = 5_000;
+
 export const overviewQuery = queryOptions({
   queryKey: ["overview"],
   queryFn: () => call(api.GET("/api/overview")),
+  refetchInterval: (query) => (query.state.data?.health.not_ready ? NOT_READY_POLL_MS : false),
 });
 
 export const systemQuery = queryOptions({
   queryKey: ["system"],
   queryFn: () => call(api.GET("/api/system")),
   staleTime: 5 * 60_000,
+  refetchInterval: (query) => (query.state.data?.not_ready ? NOT_READY_POLL_MS : false),
 });
 
 export const openAlertsQuery = queryOptions({

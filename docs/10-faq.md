@@ -17,7 +17,7 @@
 
 | 我看到…… | 去看 |
 |---|---|
-| 容器反复重启，日志有 `CouchDB did not become ready` | 先看同一行的原因和下一行的 `hint:`（[08 §3.1](08-deployment-operations.md)）；另见 §1.2（macOS）、§1.5（`cannot be resolved` / `dns error`） |
+| 日志反复出现 `CouchDB is not ready`（旧版本：容器反复重启，日志有 `CouchDB did not become ready`），同步返回 `503` | 先看同一行的原因和 `hint`（[08 §3.1](08-deployment-operations.md)）；另见 §1.2（macOS）、§1.5（`cannot be resolved` / `dns error`） |
 | 浏览器打开同步地址，显示 `{"error":"unauthorized",...}` | §1.6 |
 | 控制台打不开（无法连接） | §1.7 |
 | 控制台登录页能打开，但登录失败 | §1.7 |
@@ -61,7 +61,7 @@
 
 ### 1.2 Intel Mac + OrbStack：CouchDB 一直 `Restarting (134)`
 
-`docker compose logs couchdb` 反复出现 `OS monotonic time stepped backwards!`，obsync 日志随之出现 `CouchDB did not become ready`。
+`docker compose logs couchdb` 反复出现 `OS monotonic time stepped backwards!`，obsync 日志随之反复出现 `CouchDB is not ready`。
 
 Erlang 发现系统单调时钟倒退时会立即中止，这项检查无法关闭；Docker 的 Linux 虚拟机只有不稳定的 `tsc` 时钟源时就会触发。按 [08 §2.4](08-deployment-operations.md) 检查时钟源。若只有 `tsc`（Intel Mac + OrbStack 实测如此），把服务端部署到 Linux 机器上，Mac 只做客户端。
 
@@ -81,9 +81,9 @@ Erlang 发现系统单调时钟倒退时会立即中止，这项检查无法关�
 
 未设置 `OBSYNC_ADMIN_PASSWORD` 时，obsync 首次启动生成密码，在 `docker compose logs obsync` 的 `initial administrator created` 一段中显示**一次**，首次登录必须修改。它只用于管理控制台，与设备同步无关。
 
-### 1.5 更新后同步与管理入口都打不开，日志显示 `cannot be resolved` 或 `dns error`
+### 1.5 更新后无法同步，日志显示 `cannot be resolved` 或 `dns error`
 
-obsync 日志反复出现 `` CouchDB did not become ready: the host name `couchdb` cannot be resolved ``（旧版本为 `dns error: failed to lookup address information`）：重建后的 obsync 容器解析不了 `couchdb`。执行 `docker compose down`（不要加 `-v`）再 `docker compose up -d`，数据全部保留。以后更新时一律整体重建，见 [08 §6.1](08-deployment-operations.md)。
+obsync 日志反复出现 `` CouchDB is not ready: the host name `couchdb` cannot be resolved ``（更早的版本为 `CouchDB did not become ready` 或 `dns error: failed to lookup address information`，且同步与管理入口都打不开）：重建后的 obsync 容器解析不了 `couchdb`。执行 `docker compose down`（不要加 `-v`）再 `docker compose up -d`，数据全部保留。以后更新时一律整体重建，见 [08 §6.1](08-deployment-operations.md)。
 
 ### 1.6 浏览器打开同步地址，显示 `{"error":"unauthorized","reason":"Name or password is incorrect."}`
 
@@ -322,7 +322,7 @@ Obsidian 找不到上次的 vault 文件夹，与 LiveSync 无关：
 
 ```sh
 docker compose ps
-docker compose logs --since 10m obsync | grep -E "obsync started|CouchDB is ready|WARN|ERROR"
+docker compose logs --since 10m obsync | grep -E "obsync started|CouchDB is ready|obsync ready|WARN|ERROR"
 ./obsync vault list
 ./obsync device list
 ```

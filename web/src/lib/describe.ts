@@ -33,6 +33,12 @@ export function auditSentence(row: Schemas["AuditRow"]): string {
     .trim();
 }
 
+/** Localised cause while obsync is not ready, by its stable code. */
+export function notReadyReason(code: string): string {
+  const key = `notReady.${code}`;
+  return i18n.exists(key) ? translate(key) : translate("notReady.unknown", { code });
+}
+
 export function actorLabel(kind: string): string {
   const key = `actors.${kind}`;
   return i18n.exists(key) ? translate(key) : kind;

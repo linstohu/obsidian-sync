@@ -25,8 +25,14 @@ use obsync::{
         sync::SyncState,
     },
     service::{
-        Actor, admin_auth::AdminAuth, admins, device_auth::DeviceAuthenticator,
-        sync_activity::SyncActivity, sync_auth_budget::SyncAuthGuard, sync_breaker::SyncBreaker,
+        Actor,
+        admin_auth::AdminAuth,
+        admins,
+        device_auth::DeviceAuthenticator,
+        readiness::{NotReady, Readiness},
+        sync_activity::SyncActivity,
+        sync_auth_budget::SyncAuthGuard,
+        sync_breaker::SyncBreaker,
         sync_limits::DeviceLimits,
     },
     store::Store,
@@ -95,6 +101,8 @@ fn get(path: &str) -> String {
 
 struct Running {
     _dir: tempfile::TempDir,
+    db: std::path::PathBuf,
+    readiness: Arc<Readiness>,
     sync: SocketAddr,
     admin: SocketAddr,
     stop: oneshot::Sender<()>,
@@ -108,6 +116,12 @@ async fn start() -> Running {
 }
 
 async fn start_with(admin: &str) -> Running {
+    start_full(admin, Readiness::ready_now()).await
+}
+
+async fn start_full(admin: &str, readiness: Readiness) -> Running {
+    let readiness = Arc::new(readiness);
+    let master_key = Arc::new(MasterKey::generate().0);
     let config = test_config(admin);
     let bound = Bound::bind(&config).await.expect("bind");
     let sync = bound.sync_addr().unwrap();
@@ -121,7 +135,7 @@ async fn start_with(admin: &str) -> Running {
     let limits = DeviceLimits::new(&config.sync.limits);
     let state = Arc::new(SyncState {
         store: store.clone(),
-        auth: DeviceAuthenticator::new(store.clone(), Arc::new(MasterKey::generate().0)).unwrap(),
+        auth: DeviceAuthenticator::new(store.clone(), Arc::clone(&master_key)).unwrap(),
         // Nothing is forwarded in these tests.
         upstream: Upstream::new(&config.couchdb.url),
         activity: Arc::clone(&activity),
@@ -133,6 +147,7 @@ async fn start_with(admin: &str) -> Running {
         max_request_body: config.sync.max_request_body.as_u64(),
         server_uuid: "0".repeat(32),
         metrics: Some(Arc::clone(&metrics)),
+        readiness: Arc::clone(&readiness),
     });
     let hasher = PasswordHasher::insecure_fast();
     // One administrator who must change the password, one who need not.
@@ -149,13 +164,14 @@ async fn start_with(admin: &str) -> Running {
         auth,
         AdminRuntime {
             couch: None,
-            master_key: Arc::new(MasterKey::generate().0),
+            master_key,
             reconcile: None,
             sync_auth,
             breaker,
             sync_activity: activity,
             sync_limits: limits,
             metrics,
+            readiness: Arc::clone(&readiness),
         },
     ));
     let (watcher, watcher_stopped) = tokio::sync::watch::channel(false);
@@ -172,6 +188,8 @@ async fn start_with(admin: &str) -> Running {
             .await
     });
     Running {
+        db: dir.path().join("obsync.db"),
+        readiness,
         _dir: dir,
         sync,
         admin,
@@ -576,6 +594,112 @@ async fn metrics_count_sync_requests_and_auth_failures() {
     assert!(down.parse::<u64>().unwrap() > 0, "{scraped}");
     // Admin requests are not counted as sync requests.
     assert!(!scraped.contains(r#"route="metrics""#), "{scraped}");
+    server.shutdown().await;
+}
+
+#[tokio::test]
+async fn before_ready_the_sync_plane_forwards_nothing_and_readyz_says_why() {
+    let readiness = Readiness::new();
+    readiness.set_not_ready(NotReady {
+        code: "couchdb_name_resolution",
+        message: "the host name `couchdb` cannot be resolved".to_owned(),
+        hint: None,
+    });
+    let server = start_full(PRIVATE_LOOPBACK, readiness).await;
+    let cookie = login_ops(server.admin).await;
+    let call = |method: &'static str, path: String, body: Option<String>| {
+        let cookie = cookie.clone();
+        let addr = server.admin;
+        async move { admin_call(addr, method, &path, Some(&cookie), body.as_deref()).await }
+    };
+
+    // The console works and says why obsync is not ready.
+    for path in ["/readyz", "/api/system", "/api/overview"] {
+        let response = call("GET", path.into(), None).await;
+        assert!(
+            response.contains(r#""couchdb_name_resolution""#),
+            "{path}: {response}"
+        );
+    }
+    let ready = call("GET", "/readyz".into(), None).await;
+    assert_eq!(status(&ready), 503, "{ready}");
+
+    // Desired state can still be written.
+    let user = call(
+        "POST",
+        "/api/users".into(),
+        Some(r#"{"name":"alice"}"#.into()),
+    )
+    .await;
+    let user_id = json_field(&user, "id");
+    let vault = call(
+        "POST",
+        "/api/vaults".into(),
+        Some(format!(r#"{{"user_id":"{user_id}","name":"Notes"}}"#)),
+    )
+    .await;
+    assert_eq!(status(&vault), 202, "{vault}");
+    let vault_id = json_field(&vault, "id");
+    let db = json_field(&vault, "couch_db");
+    let device = call(
+        "POST",
+        "/api/devices".into(),
+        Some(format!(r#"{{"vault_id":"{vault_id}","name":"Mac"}}"#)),
+    )
+    .await;
+    let login = json_field(&device, "username");
+    let token = json_field(&device, "password");
+    // As if a previous run had reconciled the vault.
+    let pool = sqlx::SqlitePool::connect(&format!("sqlite://{}", server.db.display()))
+        .await
+        .unwrap();
+    sqlx::query("UPDATE vaults SET state = 'ready' WHERE id = ?")
+        .bind(&vault_id)
+        .execute(&pool)
+        .await
+        .unwrap();
+    pool.close().await;
+
+    let auth = STANDARD.encode(format!("{login}:{token}"));
+    let sync = |path: String| {
+        let auth = auth.clone();
+        let addr = server.sync;
+        async move {
+            request(
+                addr,
+                &format!(
+                    "GET {path} HTTP/1.1\r\nHost: x\r\nAuthorization: Basic {auth}\r\n\
+                     Connection: close\r\n\r\n"
+                ),
+            )
+            .await
+        }
+    };
+    // Answered by obsync itself.
+    let info = sync("/".into()).await;
+    assert_eq!(status(&info), 200, "{info}");
+    // Needs CouchDB: refused without forwarding (nothing listens on the
+    // configured CouchDB URL, which would otherwise give 503 as well, but
+    // also count towards the breaker).
+    let db_info = sync(format!("/{db}")).await;
+    assert_eq!(status(&db_info), 503, "{db_info}");
+    assert!(db_info.contains("retry-after: 5"), "{db_info}");
+    // A wrong token is still a 401: authentication does not wait.
+    let wrong = request(
+        server.sync,
+        &format!(
+            "GET /{db} HTTP/1.1\r\nHost: x\r\nAuthorization: Basic {}\r\nConnection: close\r\n\r\n",
+            STANDARD.encode(format!("{login}:obs_wrong"))
+        ),
+    )
+    .await;
+    assert_eq!(status(&wrong), 401, "{wrong}");
+
+    // Once ready, the reason disappears.
+    server.readiness.set_ready();
+    let system = call("GET", "/api/system".into(), None).await;
+    assert!(!system.contains("couchdb_name_resolution"), "{system}");
+    assert!(system.contains(r#""not_ready":null"#), "{system}");
     server.shutdown().await;
 }
 

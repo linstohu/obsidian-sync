@@ -1,7 +1,7 @@
 import { beforeAll, describe, expect, it } from "vitest";
 import type { Schemas } from "@/api/client";
 import { i18n } from "@/i18n";
-import { alertTitle, auditSentence, compactionSizes } from "./describe";
+import { alertTitle, auditSentence, compactionSizes, notReadyReason } from "./describe";
 
 const row = (action: string, detail: object | null): Schemas["AuditRow"] => ({
   id: "1",
@@ -13,6 +13,11 @@ const row = (action: string, detail: object | null): Schemas["AuditRow"] => ({
 
 describe("describe", () => {
   beforeAll(() => i18n.changeLanguage("en"));
+
+  it("names why obsync is not ready, also for codes it does not know", () => {
+    expect(notReadyReason("couchdb_refused")).toBe("Nothing is listening at the CouchDB address.");
+    expect(notReadyReason("couchdb_new_kind")).toBe("Unknown cause (couchdb_new_kind).");
+  });
 
   it("names the subject of audit entries", () => {
     expect(auditSentence(row("vault.created", { user: "alice", name: "Notes" }))).toBe(

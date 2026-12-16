@@ -82,6 +82,10 @@ export default async function setup() {
     "the generated administrator password",
     async () => stderr.match(/^\s+password: (\S+)$/m)?.[1],
   );
+  // Listening comes before CouchDB is ready (docs/02 §4.5): wait for both.
+  await waitFor("obsync to become ready", async () =>
+    stderr.includes("obsync ready") ? true : undefined,
+  );
   await waitFor("the admin listener", async () =>
     (await fetch(`${ADMIN_URL}/healthz`)).ok ? true : undefined,
   );

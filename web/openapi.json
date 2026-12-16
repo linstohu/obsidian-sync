@@ -2297,6 +2297,17 @@
           },
           "couchdb": {
             "type": "string"
+          },
+          "not_ready": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/NotReady",
+                "description": "Why obsync is not ready yet (docs/02 §4.5); absent once ready."
+              },
+              {
+                "type": "null"
+              }
+            ]
           }
         }
       },
@@ -2388,6 +2399,31 @@
           },
           "section": {
             "type": "string"
+          }
+        }
+      },
+      "NotReady": {
+        "type": "object",
+        "description": "Why obsync is not ready yet.",
+        "required": [
+          "code",
+          "message"
+        ],
+        "properties": {
+          "code": {
+            "type": "string",
+            "description": "Stable code for the console, e.g. `couchdb_name_resolution`."
+          },
+          "hint": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The next step in English, when there is one."
+          },
+          "message": {
+            "type": "string",
+            "description": "The cause in English, e.g. \"the host name `couchdb` cannot be\nresolved\"."
           }
         }
       },
@@ -2919,6 +2955,17 @@
           "config": {},
           "couchdb": {
             "$ref": "#/components/schemas/CouchStatus"
+          },
+          "not_ready": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/NotReady",
+                "description": "Why obsync is not ready yet (docs/02 §4.5); absent once ready."
+              },
+              {
+                "type": "null"
+              }
+            ]
           },
           "version": {
             "type": "string"

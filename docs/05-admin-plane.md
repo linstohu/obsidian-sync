@@ -15,7 +15,7 @@
 | `/`、`/assets/*` | 否 | 控制台（内嵌的单页应用）；未知路径回退到 `index.html` |
 | `/api/auth/login` | 否 | 登录 |
 | `/healthz` | 否 | 进程存活 |
-| `/readyz` | 是 | 控制存储与 CouchDB 可用、首次调和已完成 |
+| `/readyz` | 是 | 控制存储与 CouchDB 可用、首次调和已完成；未就绪时返回 `503` 与原因代码（[02 §4.5](02-architecture.md)） |
 | `/metrics` | 是 | Prometheus 指标（[08 §8](08-deployment-operations.md)） |
 | `/api/*`（其余） | 是 | 管理 API |
 | `/api/events` | 是 | SSE 事件流 |

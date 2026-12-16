@@ -64,7 +64,7 @@
 - 来自部署验证（2026-12-16，只重建 obsync 后容器 DNS 解析不了 `couchdb`，两个入口同时不可用，见 [08 §6.1](08-deployment-operations.md)）：
   - 启动时连接 CouchDB 失败的错误区分名称解析失败、连接被拒与超时，并给出对应的排查提示（已实现，见 [08 §3.1](08-deployment-operations.md)）
   - `doctor` 检查 CouchDB 主机名能否解析、能否连接（已实现）
-  - 评估 CouchDB 不可用时先开始监听：同步面返回 `503`，管理面可登录并显示 CouchDB 不可达。这会改变启动顺序，需先修改 [02 §4.5](02-architecture.md) 再实现
+  - CouchDB 不可用时先开始监听：同步面返回 `503`，管理面可登录并显示 CouchDB 不可达（已实现，见 [02 §4.5](02-architecture.md)）
 
 ## 2. 实现前需要用真实流量确认的事项
 

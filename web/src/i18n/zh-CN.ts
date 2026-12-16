@@ -146,6 +146,22 @@ export const zhCN: Resources = {
   stream: {
     reconnecting: "实时更新已中断，正在重新连接…",
   },
+  notReady: {
+    banner: "obsync 尚未就绪，设备暂时无法同步。{{reason}}",
+    title: "obsync 尚未就绪",
+    body: "问题解决之前，设备会收到“服务暂不可用”。obsync 会持续重试，恢复后自动继续，不需要重启。",
+    details: "详细信息",
+    hint: "下一步",
+    starting: "obsync 正在启动。",
+    reconciling: "正在第一次同步各仓库的状态。",
+    couchdb_name_resolution: "无法解析 CouchDB 的主机名。",
+    couchdb_refused: "CouchDB 地址上没有服务在监听。",
+    couchdb_timeout: "CouchDB 没有及时响应。",
+    couchdb_admin_rejected: "CouchDB 拒绝了 obsync 的管理员凭据。",
+    couchdb_unsupported_version: "CouchDB 版本过低。",
+    couchdb_unreachable: "无法连接 CouchDB。",
+    unknown: "未知原因（{{code}}）。",
+  },
   banner: {
     couchdb: "CouchDB 不可用，恢复之前设备无法同步。",
     breaker: "CouchDB 持续出错，同步请求暂时暂停。obsync 会自动重试，恢复后设备会自动追上。",

@@ -21,7 +21,7 @@ use crate::{
     config::Config,
     domain::time::now_ms,
     reconcile::{MIN_COUCHDB_VERSION, NODE_CONFIG, version_supported},
-    service::{Page, admin_auth::Session, fetch_size},
+    service::{Page, admin_auth::Session, fetch_size, readiness::NotReady},
     store::{
         AlertFilter, AlertRow, AuditFilter, AuditRow, DeviceCounts, DeviceFilter, VaultCounts,
     },
@@ -73,6 +73,8 @@ pub fn config_summary(config: &Config) -> Value {
 pub struct Health {
     control_store: &'static str,
     couchdb: &'static str,
+    /// Why obsync is not ready yet (docs/02 §4.5); absent once ready.
+    not_ready: Option<NotReady>,
 }
 
 async fn health(state: &AdminState) -> Health {
@@ -84,6 +86,7 @@ async fn health(state: &AdminState) -> Health {
     Health {
         control_store: ok(state.store.ping().await.is_ok()),
         couchdb: ok(couch),
+        not_ready: state.runtime.readiness.reason(),
     }
 }
 
@@ -144,6 +147,8 @@ pub struct SystemView {
     version: &'static str,
     config: Value,
     couchdb: CouchStatus,
+    /// Why obsync is not ready yet (docs/02 §4.5); absent once ready.
+    not_ready: Option<NotReady>,
 }
 
 async fn system_view(state: &AdminState) -> SystemView {
@@ -187,6 +192,7 @@ async fn system_view(state: &AdminState) -> SystemView {
         version: env!("CARGO_PKG_VERSION"),
         config: state.config_summary.clone(),
         couchdb,
+        not_ready: state.runtime.readiness.reason(),
     }
 }
 
