@@ -70,7 +70,7 @@ export function SystemPage() {
               <dd className="flex flex-wrap items-center gap-2">
                 {couchdb.reachable ? (
                   <Badge variant="secondary">
-                    <CircleCheckIcon className="text-emerald-600" />
+                    <CircleCheckIcon className="text-emerald-700 dark:text-emerald-400" />
                     {t("system.reachable")}
                   </Badge>
                 ) : (
@@ -112,7 +112,9 @@ export function SystemPage() {
                   <TableHead>{t("system.setting")}</TableHead>
                   <TableHead>{t("system.expected")}</TableHead>
                   <TableHead>{t("system.actual")}</TableHead>
-                  <TableHead className="w-0" />
+                  <TableHead className="w-0">
+                    <span className="sr-only">{t("system.status")}</span>
+                  </TableHead>
                 </TableRow>
               </TableHeader>
               <TableBody>
@@ -121,12 +123,16 @@ export function SystemPage() {
                     <TableCell className="font-mono text-xs">
                       [{row.section}] {row.key}
                     </TableCell>
-                    <TableCell className="font-mono text-xs">{row.expected}</TableCell>
-                    <TableCell className="font-mono text-xs">{row.actual ?? "—"}</TableCell>
+                    <TableCell label={t("system.expected")} className="font-mono text-xs">
+                      {row.expected}
+                    </TableCell>
+                    <TableCell label={t("system.actual")} className="font-mono text-xs">
+                      {row.actual ?? "—"}
+                    </TableCell>
                     <TableCell>
                       {row.ok ? (
                         <CircleCheckIcon
-                          className="size-4 text-emerald-600"
+                          className="size-4 text-emerald-700 dark:text-emerald-400"
                           aria-label={t("common.ok")}
                         />
                       ) : (

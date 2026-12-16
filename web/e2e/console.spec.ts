@@ -1,8 +1,6 @@
 // The key flows of docs/06 §3, in order, as one administrator would do them.
 import { expect, type Page, test } from "@playwright/test";
-import { REAUTH_WINDOW_MS, SYNC_URL } from "./server";
-
-const NEW_PASSWORD = "e2e correct horse battery staple";
+import { NEW_PASSWORD, REAUTH_WINDOW_MS, SYNC_URL } from "./server";
 
 test.describe.configure({ mode: "serial" });
 

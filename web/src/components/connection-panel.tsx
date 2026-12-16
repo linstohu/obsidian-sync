@@ -200,7 +200,7 @@ function WaitForDevice({ device }: { device: Device }) {
         className="flex flex-col items-center gap-3 rounded-lg border p-10 text-center"
         role="status"
       >
-        <CircleCheckIcon className="size-10 text-emerald-600" />
+        <CircleCheckIcon className="size-10 text-emerald-700 dark:text-emerald-400" />
         <p className="text-lg font-medium">
           {t("devices.wizard.connected")}
           {latest.last_ip && ` · ${t("devices.wizard.connectedFrom", { ip: latest.last_ip })}`}

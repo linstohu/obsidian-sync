@@ -1,5 +1,5 @@
 import { useQuery, useQueryClient } from "@tanstack/react-query";
-import { Link, Outlet, useNavigate } from "@tanstack/react-router";
+import { Link, Outlet, useMatchRoute, useNavigate } from "@tanstack/react-router";
 import {
   ChevronsUpDownIcon,
   LanguagesIcon,
@@ -12,6 +12,7 @@ import {
   ServerIcon,
   ShieldAlertIcon,
   ShieldIcon,
+  SunMoonIcon,
   TriangleAlertIcon,
   UserCogIcon,
   UsersIcon,
@@ -20,6 +21,7 @@ import { useEffect } from "react";
 import { useTranslation } from "react-i18next";
 import { overviewQuery } from "@/api/queries";
 import { logout, meQuery } from "@/auth/session";
+import { CommandPalette } from "@/components/command-palette";
 import {
   DropdownMenu,
   DropdownMenuContent,
@@ -47,10 +49,12 @@ import {
   SidebarMenuItem,
   SidebarProvider,
   SidebarTrigger,
+  useSidebar,
 } from "@/components/ui/sidebar";
 import { startEventStream, useStreamStatus } from "@/events/stream";
 import { setLanguage } from "@/i18n";
 import { LANGUAGES, type Language } from "@/i18n/resources";
+import { setTheme, THEMES, type Theme, useTheme } from "@/lib/theme";
 import { useUsersBrief } from "@/pages/vaults";
 
 type NavItem = {
@@ -68,6 +72,21 @@ type NavItem = {
   icon: LucideIcon;
 };
 
+function NavLink({ item }: { item: NavItem }) {
+  const matchRoute = useMatchRoute();
+  const { setOpenMobile } = useSidebar();
+  const isActive = Boolean(matchRoute({ to: item.to, fuzzy: item.to !== "/" }));
+  // One link per item: a button inside a link is not allowed (WCAG 4.1.2).
+  return (
+    <SidebarMenuButton asChild isActive={isActive} tooltip={item.label}>
+      <Link to={item.to} onClick={() => setOpenMobile(false)}>
+        <item.icon />
+        <span>{item.label}</span>
+      </Link>
+    </SidebarMenuButton>
+  );
+}
+
 function NavGroup({ label, items }: { label?: string; items: NavItem[] }) {
   return (
     <SidebarGroup>
@@ -76,14 +95,7 @@ function NavGroup({ label, items }: { label?: string; items: NavItem[] }) {
         <SidebarMenu>
           {items.map((item) => (
             <SidebarMenuItem key={item.to}>
-              <Link to={item.to} activeOptions={{ exact: item.to === "/" }}>
-                {({ isActive }) => (
-                  <SidebarMenuButton isActive={isActive} tooltip={item.label}>
-                    <item.icon />
-                    <span>{item.label}</span>
-                  </SidebarMenuButton>
-                )}
-              </Link>
+              <NavLink item={item} />
             </SidebarMenuItem>
           ))}
         </SidebarMenu>
@@ -97,14 +109,20 @@ function AccountMenu() {
   const queryClient = useQueryClient();
   const navigate = useNavigate();
   const me = useQuery(meQuery).data;
+  const { theme } = useTheme();
   return (
     <DropdownMenu>
       <DropdownMenuTrigger asChild>
-        <SidebarMenuButton size="lg" aria-label={t("nav.menu")}>
-          <div className="flex size-8 items-center justify-center rounded-md bg-sidebar-primary text-sm font-semibold text-sidebar-primary-foreground uppercase">
+        {/* The visible name starts the accessible name (WCAG 2.5.3). */}
+        <SidebarMenuButton size="lg">
+          <div
+            aria-hidden
+            className="flex size-8 items-center justify-center rounded-md bg-sidebar-primary text-sm font-semibold text-sidebar-primary-foreground uppercase"
+          >
             {me?.username.slice(0, 1)}
           </div>
           <span className="truncate font-medium">{me?.username}</span>
+          <span className="sr-only">, {t("nav.menu")}</span>
           <ChevronsUpDownIcon className="ml-auto" />
         </SidebarMenuButton>
       </DropdownMenuTrigger>
@@ -130,6 +148,24 @@ function AccountMenu() {
               {LANGUAGES.map((language) => (
                 <DropdownMenuRadioItem key={language} value={language}>
                   {t(`language.${language}`)}
+                </DropdownMenuRadioItem>
+              ))}
+            </DropdownMenuRadioGroup>
+          </DropdownMenuSubContent>
+        </DropdownMenuSub>
+        <DropdownMenuSub>
+          <DropdownMenuSubTrigger>
+            <SunMoonIcon />
+            {t("theme.label")}
+          </DropdownMenuSubTrigger>
+          <DropdownMenuSubContent>
+            <DropdownMenuRadioGroup
+              value={theme}
+              onValueChange={(value) => setTheme(value as Theme)}
+            >
+              {THEMES.map((value) => (
+                <DropdownMenuRadioItem key={value} value={value}>
+                  {t(`theme.${value}`)}
                 </DropdownMenuRadioItem>
               ))}
             </DropdownMenuRadioGroup>
@@ -253,6 +289,7 @@ export function Shell() {
         <Banners />
         <header className="flex h-12 items-center gap-2 border-b px-4">
           <SidebarTrigger aria-label={t("nav.toggle")} />
+          <CommandPalette />
         </header>
         <div className="mx-auto w-full max-w-6xl p-4 md:p-8">
           <Outlet />

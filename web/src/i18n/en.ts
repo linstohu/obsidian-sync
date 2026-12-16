@@ -18,10 +18,26 @@ export const en = {
     confirm: "Confirm",
     save: "Save",
     close: "Close",
+    actions: "Actions",
     current: "Current",
     never: "Never",
     unknown: "Unknown",
     online: "Online",
+  },
+  theme: {
+    label: "Appearance",
+    system: "Match system",
+    light: "Light",
+    dark: "Dark",
+  },
+  palette: {
+    open: "Search",
+    title: "Command palette",
+    description: "Go to any page, vault, device or user, or run an action.",
+    placeholder: "Type a name, page or action…",
+    empty: "Nothing matches.",
+    pages: "Pages",
+    actions: "Actions",
   },
   nav: {
     overview: "Overview",
@@ -37,6 +53,8 @@ export const en = {
     menu: "Account menu",
     signOut: "Sign out",
     toggle: "Toggle navigation",
+    navigation: "Navigation",
+    navigationBody: "Pages of the console.",
   },
   auth: {
     title: "Sign in to obsync",
@@ -466,6 +484,7 @@ export const en = {
     deleted: "Administrator deleted.",
   },
   system: {
+    status: "Status",
     title: "System",
     description: "Versions, the CouchDB connection and the effective configuration.",
     version: "obsync version",

@@ -47,7 +47,9 @@ function StatusLine({ ok, label, value }: { ok: boolean; label: string; value: s
   const Icon = ok ? CircleCheckIcon : CircleAlertIcon;
   return (
     <div className="flex items-center gap-2 text-sm">
-      <Icon className={cn("size-4", ok ? "text-emerald-600" : "text-destructive")} />
+      <Icon
+        className={cn("size-4", ok ? "text-emerald-700 dark:text-emerald-400" : "text-destructive")}
+      />
       <span>{label}</span>
       <span className="ml-auto text-muted-foreground">{value}</span>
     </div>
@@ -62,7 +64,7 @@ function Health({ overview }: { overview: Overview }) {
   if (couchOk && storeOk && failing === 0) {
     return (
       <div className="flex items-center gap-2 text-sm">
-        <CircleCheckIcon className="size-4 text-emerald-600" />
+        <CircleCheckIcon className="size-4 text-emerald-700 dark:text-emerald-400" />
         {t("overview.allGood")}
       </div>
     );
@@ -137,7 +139,7 @@ function OnlineDevices({ overview }: { overview: Overview }) {
           <ul className="grid gap-1">
             {devices.map((device) => (
               <li key={device.id} className="flex items-center gap-2 text-sm">
-                <MonitorSmartphoneIcon className="size-4 text-emerald-600" />
+                <MonitorSmartphoneIcon className="size-4 text-emerald-700 dark:text-emerald-400" />
                 <span>{device.name}</span>
                 <span className="ml-auto text-muted-foreground">
                   {device.last_seen_at !== null && device.last_seen_at !== undefined
@@ -252,7 +254,7 @@ function Checklist({ overview }: { overview: Overview }) {
                   className={cn(
                     "mt-0.5 size-5 shrink-0",
                     step.done
-                      ? "text-emerald-600"
+                      ? "text-emerald-700 dark:text-emerald-400"
                       : step.problem
                         ? "text-destructive"
                         : "text-muted-foreground",

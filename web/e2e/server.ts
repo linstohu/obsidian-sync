@@ -11,6 +11,8 @@ export const SYNC_URL = "http://127.0.0.1:18082";
 export const ADMIN_URL = "http://127.0.0.1:18083";
 /** Short, so the tests can wait it out and see the password prompt. */
 export const REAUTH_WINDOW_MS = 2_000;
+/** The password console.spec.ts sets at first sign-in; later specs use it. */
+export const NEW_PASSWORD = "e2e correct horse battery staple";
 
 const root = resolve(import.meta.dirname, "../..");
 

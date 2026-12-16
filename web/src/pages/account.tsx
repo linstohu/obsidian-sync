@@ -91,7 +91,9 @@ function Sessions() {
                 <TableHead>{t("account.address")}</TableHead>
                 <TableHead>{t("account.started")}</TableHead>
                 <TableHead>{t("account.lastSeen")}</TableHead>
-                <TableHead />
+                <TableHead>
+                  <span className="sr-only">{t("common.actions")}</span>
+                </TableHead>
               </TableRow>
             </TableHeader>
             <TableBody>
@@ -103,9 +105,15 @@ function Sessions() {
                       {session.current && <Badge variant="secondary">{t("common.current")}</Badge>}
                     </span>
                   </TableCell>
-                  <TableCell className="font-mono text-xs">{session.ip}</TableCell>
-                  <TableCell>{formatDateTime(session.created_at)}</TableCell>
-                  <TableCell>{formatRelative(session.last_seen_at)}</TableCell>
+                  <TableCell label={t("account.address")} className="font-mono text-xs">
+                    {session.ip}
+                  </TableCell>
+                  <TableCell label={t("account.started")}>
+                    {formatDateTime(session.created_at)}
+                  </TableCell>
+                  <TableCell label={t("account.lastSeen")}>
+                    {formatRelative(session.last_seen_at)}
+                  </TableCell>
                   <TableCell className="text-right">
                     {!session.current && (
                       <Confirm

@@ -104,7 +104,7 @@ export function DeviceTable({
                 ))}
             </TableCell>
             {showVault && (
-              <TableCell>
+              <TableCell label={t("devices.vault")}>
                 <Link
                   to="/vaults/$vaultId"
                   params={{ vaultId: device.vault_id }}
@@ -114,11 +114,11 @@ export function DeviceTable({
                 </Link>
               </TableCell>
             )}
-            {showOwner && <TableCell>{device.user_name}</TableCell>}
-            <TableCell className="text-sm">
+            {showOwner && <TableCell label={t("devices.owner")}>{device.user_name}</TableCell>}
+            <TableCell label={t("devices.access")} className="text-sm">
               {device.access === "read_only" ? t("devices.readOnly") : t("devices.readWrite")}
             </TableCell>
-            <TableCell className="text-right">
+            <TableCell label={t("devices.lastSeen")} className="text-right">
               <DevicePresence device={device} />
             </TableCell>
           </TableRow>

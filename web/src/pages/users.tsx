@@ -184,12 +184,18 @@ export function UsersPage() {
                       {user.display_name}
                     </Link>
                   </TableCell>
-                  <TableCell className="font-mono text-xs">{user.name}</TableCell>
-                  <TableCell>
+                  <TableCell label={t("users.name")} className="font-mono text-xs">
+                    {user.name}
+                  </TableCell>
+                  <TableCell label={t("users.status")}>
                     <UserStatus status={user.status} />
                   </TableCell>
-                  <TableCell className="text-right tabular-nums">{user.vaults}</TableCell>
-                  <TableCell className="text-right tabular-nums">{user.devices}</TableCell>
+                  <TableCell label={t("users.vaults")} className="text-right tabular-nums">
+                    {user.vaults}
+                  </TableCell>
+                  <TableCell label={t("users.devices")} className="text-right tabular-nums">
+                    {user.devices}
+                  </TableCell>
                 </TableRow>
               ))}
             </TableBody>

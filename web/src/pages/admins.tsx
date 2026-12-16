@@ -202,7 +202,9 @@ export function AdminsPage() {
               <TableHead>{t("admins.username")}</TableHead>
               <TableHead>{t("admins.lastLogin")}</TableHead>
               <TableHead>{t("admins.created")}</TableHead>
-              <TableHead className="w-0" />
+              <TableHead className="w-0">
+                <span className="sr-only">{t("common.actions")}</span>
+              </TableHead>
             </TableRow>
           </TableHeader>
           <TableBody>
@@ -219,10 +221,12 @@ export function AdminsPage() {
                       )}
                     </div>
                   </TableCell>
-                  <TableCell className="text-sm">
+                  <TableCell label={t("admins.lastLogin")} className="text-sm">
                     {admin.last_login_at ? formatRelative(admin.last_login_at) : t("common.never")}
                   </TableCell>
-                  <TableCell className="text-sm">{formatDateTime(admin.created_at)}</TableCell>
+                  <TableCell label={t("admins.created")} className="text-sm">
+                    {formatDateTime(admin.created_at)}
+                  </TableCell>
                   <TableCell>
                     {!self && (
                       <Confirm

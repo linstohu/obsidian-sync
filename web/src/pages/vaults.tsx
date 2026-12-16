@@ -67,15 +67,22 @@ type Values = z.infer<typeof schema>;
 export function CreateVaultDialog({
   trigger,
   userId,
+  open: controlledOpen,
+  onOpenChange,
 }: {
-  trigger: ReactNode;
+  /** Omitted when the dialog is opened from elsewhere, e.g. the command palette. */
+  trigger?: ReactNode;
   /** Preselected owner, e.g. from a user's page. */
   userId?: string;
+  open?: boolean;
+  onOpenChange?: (open: boolean) => void;
 }) {
   const { t } = useTranslation();
   const navigate = useNavigate();
   const users = useUsersBrief();
-  const [open, setOpen] = useState(false);
+  const [ownOpen, setOwnOpen] = useState(false);
+  const open = controlledOpen ?? ownOpen;
+  const setOpen = onOpenChange ?? setOwnOpen;
   const noUsers = users.isSuccess && users.items.length === 0;
   const form = useForm<Values>({
     resolver: zodResolver(
@@ -112,7 +119,7 @@ export function CreateVaultDialog({
   const pickOwner = !userId && users.items.length > 1;
   return (
     <Dialog open={open} onOpenChange={setOpen}>
-      <DialogTrigger asChild>{trigger}</DialogTrigger>
+      {trigger && <DialogTrigger asChild>{trigger}</DialogTrigger>}
       <DialogContent>
         <form
           noValidate
@@ -212,7 +219,7 @@ export function VaultTable({ vaults, showOwner }: { vaults: Vault[]; showOwner: 
               </Link>
             </TableCell>
             {showOwner && (
-              <TableCell>
+              <TableCell label={t("vaults.owner")}>
                 <Link
                   to="/users/$userId"
                   params={{ userId: vault.user_id }}
@@ -222,11 +229,13 @@ export function VaultTable({ vaults, showOwner }: { vaults: Vault[]; showOwner: 
                 </Link>
               </TableCell>
             )}
-            <TableCell>
+            <TableCell label={t("vaults.state")}>
               <VaultState vault={vault} />
             </TableCell>
-            <TableCell className="text-right tabular-nums">{vault.devices}</TableCell>
-            <TableCell className="text-right text-muted-foreground">
+            <TableCell label={t("vaults.devices")} className="text-right tabular-nums">
+              {vault.devices}
+            </TableCell>
+            <TableCell label={t("vaults.createdAt")} className="text-right text-muted-foreground">
               {formatRelative(vault.created_at)}
             </TableCell>
           </TableRow>
