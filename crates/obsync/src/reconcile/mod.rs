@@ -41,7 +41,7 @@ pub enum ReconcileError {
 impl ReconcileError {
     /// Whether CouchDB could not be reached at all.
     pub fn is_unreachable(&self) -> bool {
-        matches!(self, Self::Couch(CouchError::Unreachable(_)))
+        matches!(self, Self::Couch(CouchError::Unreachable { .. }))
     }
 }
 

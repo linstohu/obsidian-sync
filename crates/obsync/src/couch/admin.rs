@@ -187,7 +187,7 @@ impl CouchAdmin {
             match self.version().await {
                 Ok(version) => return Ok(version),
                 // The admin may be written moments after the port opens.
-                Err(error @ (CouchError::Unreachable(_) | CouchError::AdminRejected))
+                Err(error @ (CouchError::Unreachable { .. } | CouchError::AdminRejected))
                 | Err(error @ CouchError::Status { .. }) => {
                     if Instant::now() + delay >= deadline {
                         return Err(error);

@@ -7,12 +7,13 @@ use std::{path::PathBuf, sync::Arc, time::Duration};
 use anyhow::Context as _;
 use clap::{Args, Parser, Subcommand};
 
+use url::Url;
 use zeroize::Zeroizing;
 
 use crate::{
     bootstrap::{self, AdminBootstrap, InitialAdmin, Provenance},
     config::Config,
-    couch::{CouchAdmin, forward::Upstream},
+    couch::{CouchAdmin, CouchError, Unreachable, forward::Upstream},
     crypto::{PasswordHasher, random},
     observe, plane, reconcile,
     service::{
@@ -252,7 +253,7 @@ async fn serve(args: ConfigArgs) -> anyhow::Result<()> {
     let version = couch
         .wait_ready(COUCHDB_STARTUP_TIMEOUT)
         .await
-        .context("CouchDB did not become ready")?;
+        .map_err(|error| couchdb_not_ready(error, &config.couchdb.url))?;
     anyhow::ensure!(
         reconcile::version_supported(&version),
         "CouchDB {version} is not supported; {}.{} or newer is required",
@@ -338,6 +339,56 @@ async fn serve(args: ConfigArgs) -> anyhow::Result<()> {
     Ok(())
 }
 
+/// The startup error when CouchDB never became ready: the cause in words
+/// and what to do next (docs/08 §3.1), with the original error as source.
+fn couchdb_not_ready(error: CouchError, url: &Url) -> anyhow::Error {
+    let message = match diagnose_couchdb(&error, url) {
+        Some((cause, hint)) => format!("CouchDB did not become ready: {cause}\n  hint: {hint}"),
+        None => "CouchDB did not become ready".to_owned(),
+    };
+    anyhow::Error::new(error).context(message)
+}
+
+/// The cause and the next step for the CouchDB errors that have one.
+fn diagnose_couchdb(error: &CouchError, url: &Url) -> Option<(String, String)> {
+    let host = url.host_str().unwrap_or("?");
+    let address = format!("{host}:{}", url.port_or_known_default().unwrap_or(5984));
+    const RECREATE: &str = "docker compose down && docker compose up -d";
+    Some(match error {
+        CouchError::Unreachable { kind, .. } => match kind {
+            Unreachable::NameResolution => (
+                format!("the host name `{host}` cannot be resolved"),
+                format!(
+                    "obsync and CouchDB must share a network. With docker compose, recreate \
+                     the whole project: {RECREATE} (docs/08 §6.1)"
+                ),
+            ),
+            Unreachable::Refused => (
+                format!("nothing is listening at {address}"),
+                "check that CouchDB is running and not restarting: docker compose ps; \
+                 docker compose logs couchdb"
+                    .to_owned(),
+            ),
+            Unreachable::Timeout => (
+                format!("{address} did not answer in time"),
+                "CouchDB may be overloaded or still starting, or a firewall drops the \
+                 connection; check docker compose logs couchdb"
+                    .to_owned(),
+            ),
+            Unreachable::Other => return None,
+        },
+        CouchError::AdminRejected => (
+            "CouchDB rejected the obsync admin credentials".to_owned(),
+            format!(
+                "the CouchDB password file no longer matches the one the CouchDB container \
+                 was created with. With docker compose, recreate the whole project so that \
+                 CouchDB picks up the current file: {RECREATE} (docs/08 §7.3)"
+            ),
+        ),
+        _ => return None,
+    })
+}
+
 /// Reads the initial administrator settings from the environment.
 fn initial_admin_from_env() -> anyhow::Result<InitialAdmin> {
     let non_empty = |name: &str| {
@@ -413,4 +464,67 @@ async fn shutdown_signal() {
         () = terminate => {},
     }
     tracing::info!("shutdown signal received, draining connections");
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn unreachable(kind: Unreachable) -> CouchError {
+        CouchError::Unreachable {
+            kind,
+            detail: "GET /: test".to_owned(),
+        }
+    }
+
+    #[test]
+    fn startup_errors_name_the_cause_and_the_next_step() {
+        let url = Url::parse("http://couchdb:5984").unwrap();
+        let message = |error: CouchError| format!("{:#}", couchdb_not_ready(error, &url));
+
+        let dns = message(unreachable(Unreachable::NameResolution));
+        assert!(
+            dns.starts_with(
+                "CouchDB did not become ready: the host name `couchdb` cannot be resolved\n  hint: "
+            ),
+            "{dns}"
+        );
+        assert!(
+            dns.contains("docker compose down && docker compose up -d"),
+            "{dns}"
+        );
+        // The original error stays in the chain.
+        assert!(dns.contains("CouchDB is unreachable (name resolution failed): GET /: test"));
+
+        let refused = message(unreachable(Unreachable::Refused));
+        assert!(
+            refused.contains("nothing is listening at couchdb:5984"),
+            "{refused}"
+        );
+        let timeout = message(unreachable(Unreachable::Timeout));
+        assert!(
+            timeout.contains("couchdb:5984 did not answer in time"),
+            "{timeout}"
+        );
+        let rejected = message(CouchError::AdminRejected);
+        assert!(
+            rejected.contains("rejected the obsync admin credentials"),
+            "{rejected}"
+        );
+        assert!(rejected.contains("hint:"), "{rejected}");
+
+        let other = message(unreachable(Unreachable::Other));
+        assert!(
+            other.starts_with("CouchDB did not become ready: CouchDB is unreachable"),
+            "{other}"
+        );
+        assert!(!other.contains("hint:"), "{other}");
+    }
+
+    #[test]
+    fn default_port_is_shown_when_the_url_has_none() {
+        let url = Url::parse("http://db.internal").unwrap();
+        let (cause, _) = diagnose_couchdb(&unreachable(Unreachable::Refused), &url).unwrap();
+        assert_eq!(cause, "nothing is listening at db.internal:80");
+    }
 }

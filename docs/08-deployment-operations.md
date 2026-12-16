@@ -343,6 +343,16 @@ format            = "json"                        # 或 "pretty"
 | 初始管理员 | 需要创建初始管理员，但部署者设定的用户名或密码不满足策略 |
 | CouchDB | `couchdb.url` 不是 `http://`（CouchDB 只在内部网络访问）；120 秒内没有就绪，或拒绝管理员凭据（例如密码文件被替换，而 CouchDB 已用旧密码初始化）；版本低于 3.3 |
 
+**连接 CouchDB 失败时**：obsync 最多等待 120 秒，期间不监听任何端口（[02 §4.5](02-architecture.md)）。超时后退出，错误的第一行说明原因，第二行 `hint:` 给出下一步：
+
+| 原因（错误第一行） | 常见情况 | `hint:` 建议 |
+|---|---|---|
+| `the host name … cannot be resolved` | 容器之间的 DNS 出了问题，例如只重建了 obsync（§6.1）；或 `couchdb.url` 中的主机名写错 | 确认两个容器在同一网络；用 compose 时整体重建（`docker compose down && docker compose up -d`） |
+| `nothing is listening at …` | CouchDB 没有运行，或仍在反复重启（§2.4） | 查看 `docker compose ps` 与 `docker compose logs couchdb` |
+| `… did not answer in time` | CouchDB 过载、仍在启动，或防火墙丢弃了连接 | 查看 CouchDB 日志与主机防火墙 |
+| `CouchDB rejected the obsync admin credentials` | 密码文件被替换，而 CouchDB 容器仍按旧密码创建（§7.3） | 整体重建，让 CouchDB 容器按当前密码文件重新创建 |
+| 其他（如 `connection reset`） | 网络异常 | 原始错误见 `Caused by:` |
+
 以下情况**启动但告警**：
 
 - `sync.public_url` 不是 `https://`。
@@ -498,10 +508,14 @@ curl -s -o /dev/null -w 'admin %{http_code}\n' http://127.0.0.1:8081/
 **为什么要 `down` 再 `up`**：项目已在运行时，`up -d --build` 只重建发生变化的服务，通常只有 obsync，`backend` 网络与 CouchDB 容器保持原样。实际部署中出现过这样的情况：运行了数小时的网络与 CouchDB 保持不动，只有 obsync 被重建，新容器无法经 Docker 内置 DNS 解析 `couchdb`，日志反复出现
 
 ```
-Error: CouchDB did not become ready
+Error: CouchDB did not become ready: the host name `couchdb` cannot be resolved
+  hint: obsync and CouchDB must share a network. With docker compose, recreate the whole project: docker compose down && docker compose up -d (docs/08 §6.1)
+
 Caused by:
-    CouchDB is unreachable: GET /: client error (Connect): dns error: failed to lookup address information: Temporary failure in name resolution
+    CouchDB is unreachable (name resolution failed): GET /: client error (Connect): dns error: failed to lookup address information: Temporary failure in name resolution
 ```
+
+（这是加入原因分类之后的输出；之前的版本只有 `CouchDB did not become ready` 与 `Caused by:` 两行。）
 
 obsync 在连上 CouchDB 并完成第一次调和之后才绑定监听（[02 §4.5](02-architecture.md)），连不上时等待 120 秒后退出、由 Docker 重启，于是同步与管理入口同时不可用，看起来像网络不通。两个容器此时都在同一个网络中，`down` 后再 `up` 即恢复；确切原因没有查明。整体重建的停机时间与只重建 obsync 相当，所以统一采用这种方式。若整体重建后仍出现上述错误，问题在宿主机的 Docker 网络（例如防火墙规则影响了容器 DNS），可以借用 busybox 在 obsync 的网络命名空间中排查（obsync 镜像没有 shell）：
 
