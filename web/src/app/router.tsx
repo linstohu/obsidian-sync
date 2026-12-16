@@ -13,8 +13,8 @@ import { loadMe, meQuery } from "@/auth/session";
 import { Toaster } from "@/components/ui/sonner";
 import { TooltipProvider } from "@/components/ui/tooltip";
 import { AccountPage } from "@/pages/account";
-import { HomePage } from "@/pages/home";
 import { LoginPage, safeRedirect } from "@/pages/login";
+import { OverviewPage } from "@/pages/overview";
 import { ForcedPasswordPage } from "@/pages/password";
 import { queryClient } from "./query";
 import { Shell } from "./shell";
@@ -78,7 +78,11 @@ const appRoute = createRoute({
   component: Shell,
 });
 
-const homeRoute = createRoute({ getParentRoute: () => appRoute, path: "/", component: HomePage });
+const homeRoute = createRoute({
+  getParentRoute: () => appRoute,
+  path: "/",
+  component: OverviewPage,
+});
 const accountRoute = createRoute({
   getParentRoute: () => appRoute,
   path: "/settings/account",

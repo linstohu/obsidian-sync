@@ -6,9 +6,12 @@ import {
   LayoutDashboardIcon,
   LogOutIcon,
   type LucideIcon,
+  TriangleAlertIcon,
   UserCogIcon,
 } from "lucide-react";
+import { useEffect } from "react";
 import { useTranslation } from "react-i18next";
+import { overviewQuery } from "@/api/queries";
 import { logout, meQuery } from "@/auth/session";
 import {
   DropdownMenu,
@@ -38,6 +41,7 @@ import {
   SidebarProvider,
   SidebarTrigger,
 } from "@/components/ui/sidebar";
+import { startEventStream, useStreamStatus } from "@/events/stream";
 import { setLanguage } from "@/i18n";
 import { LANGUAGES, type Language } from "@/i18n/resources";
 
@@ -125,8 +129,56 @@ function AccountMenu() {
   );
 }
 
+/** Keeps the event stream open; sends the console to sign-in if the session ended. */
+function useLiveUpdates() {
+  const queryClient = useQueryClient();
+  const navigate = useNavigate();
+  useEffect(
+    () =>
+      startEventStream(queryClient, async () => {
+        const me = await queryClient
+          .fetchQuery({ ...meQuery, staleTime: 0 })
+          .catch(() => undefined);
+        if (me === null) {
+          queryClient.clear();
+          queryClient.setQueryData(meQuery.queryKey, null);
+          await navigate({ to: "/login", search: { redirect: window.location.pathname } });
+          return false;
+        }
+        return true;
+      }),
+    [queryClient, navigate],
+  );
+}
+
+/** Problems that affect everything, above every page (docs/06 §3.5). */
+function Banners() {
+  const { t } = useTranslation();
+  const stream = useStreamStatus();
+  const overview = useQuery(overviewQuery).data;
+  return (
+    <>
+      {overview?.health.couchdb === "unavailable" && (
+        <div
+          role="alert"
+          className="flex items-center gap-2 bg-destructive px-4 py-2 text-sm text-white"
+        >
+          <TriangleAlertIcon className="size-4 shrink-0" />
+          {t("banner.couchdb")}
+        </div>
+      )}
+      {stream === "reconnecting" && (
+        <div role="status" className="bg-muted px-4 py-1.5 text-xs text-muted-foreground">
+          {t("stream.reconnecting")}
+        </div>
+      )}
+    </>
+  );
+}
+
 export function Shell() {
   const { t } = useTranslation();
+  useLiveUpdates();
   return (
     <SidebarProvider>
       <Sidebar collapsible="icon">
@@ -151,6 +203,7 @@ export function Shell() {
         </SidebarFooter>
       </Sidebar>
       <SidebarInset>
+        <Banners />
         <header className="flex h-12 items-center gap-2 border-b px-4">
           <SidebarTrigger aria-label={t("nav.toggle")} />
         </header>
