@@ -16,6 +16,10 @@ import { AccountPage } from "@/pages/account";
 import { LoginPage, safeRedirect } from "@/pages/login";
 import { OverviewPage } from "@/pages/overview";
 import { ForcedPasswordPage } from "@/pages/password";
+import { UserDetailPage } from "@/pages/user-detail";
+import { UsersPage } from "@/pages/users";
+import { VaultDetailPage } from "@/pages/vault-detail";
+import { VaultsPage } from "@/pages/vaults";
 import { queryClient } from "./query";
 import { Shell } from "./shell";
 
@@ -83,6 +87,35 @@ const homeRoute = createRoute({
   path: "/",
   component: OverviewPage,
 });
+const usersRoute = createRoute({
+  getParentRoute: () => appRoute,
+  path: "/users",
+  component: UsersPage,
+});
+const userRoute = createRoute({
+  getParentRoute: () => appRoute,
+  path: "/users/$userId",
+  component: function User() {
+    return <UserDetailPage userId={userRoute.useParams().userId} />;
+  },
+});
+const vaultsRoute = createRoute({
+  getParentRoute: () => appRoute,
+  path: "/vaults",
+  // Filters live in the URL so that reloads and shared links keep them.
+  validateSearch: (search: Record<string, unknown>): { user?: string } =>
+    typeof search.user === "string" ? { user: search.user } : {},
+  component: function Vaults() {
+    return <VaultsPage userId={vaultsRoute.useSearch().user} />;
+  },
+});
+const vaultRoute = createRoute({
+  getParentRoute: () => appRoute,
+  path: "/vaults/$vaultId",
+  component: function Vault() {
+    return <VaultDetailPage vaultId={vaultRoute.useParams().vaultId} />;
+  },
+});
 const accountRoute = createRoute({
   getParentRoute: () => appRoute,
   path: "/settings/account",
@@ -93,7 +126,7 @@ export const router = createRouter({
   routeTree: rootRoute.addChildren([
     loginRoute,
     passwordRoute,
-    appRoute.addChildren([homeRoute, accountRoute]),
+    appRoute.addChildren([homeRoute, usersRoute, userRoute, vaultsRoute, vaultRoute, accountRoute]),
   ]),
   context: { queryClient },
   defaultPreload: "intent",

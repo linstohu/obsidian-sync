@@ -1,4 +1,5 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { Link } from "@tanstack/react-router";
 import {
   CircleAlertIcon,
   CircleCheckIcon,
@@ -20,6 +21,7 @@ import { errorMessage } from "@/i18n";
 import { actorLabel, alertTitle, auditSentence, severityLabel } from "@/lib/describe";
 import { formatRelative } from "@/lib/format";
 import { cn } from "@/lib/utils";
+import { CreateVaultDialog } from "./vaults";
 
 type Overview = Schemas["Overview"];
 type System = Schemas["SystemView"];
@@ -131,7 +133,17 @@ function Alerts() {
           <Badge variant={alert.severity === "critical" ? "destructive" : "secondary"}>
             {severityLabel(alert.severity)}
           </Badge>
-          <span className="font-medium">{alertTitle(alert.kind)}</span>
+          {alert.target_kind === "vault" && alert.target_id ? (
+            <Link
+              to="/vaults/$vaultId"
+              params={{ vaultId: alert.target_id }}
+              className="font-medium hover:underline"
+            >
+              {alertTitle(alert.kind)}
+            </Link>
+          ) : (
+            <span className="font-medium">{alertTitle(alert.kind)}</span>
+          )}
           <span className="text-sm text-muted-foreground">
             {formatRelative(alert.last_at)} · {t("overview.times", { count: alert.count })}
           </span>
@@ -294,6 +306,15 @@ function Checklist({ overview }: { overview: Overview }) {
                   </span>
                   <span className="text-sm text-muted-foreground">{step.body}</span>
                 </div>
+                {step.key === "vault" && !step.done && (
+                  <CreateVaultDialog
+                    trigger={
+                      <Button size="sm" className="ml-auto self-center">
+                        {t("vaults.create")}
+                      </Button>
+                    }
+                  />
+                )}
               </li>
             );
           })}

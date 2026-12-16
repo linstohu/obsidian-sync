@@ -4,10 +4,12 @@ import {
   ChevronsUpDownIcon,
   LanguagesIcon,
   LayoutDashboardIcon,
+  LibraryIcon,
   LogOutIcon,
   type LucideIcon,
   TriangleAlertIcon,
   UserCogIcon,
+  UsersIcon,
 } from "lucide-react";
 import { useEffect } from "react";
 import { useTranslation } from "react-i18next";
@@ -44,8 +46,13 @@ import {
 import { startEventStream, useStreamStatus } from "@/events/stream";
 import { setLanguage } from "@/i18n";
 import { LANGUAGES, type Language } from "@/i18n/resources";
+import { useUsersBrief } from "@/pages/vaults";
 
-type NavItem = { to: "/" | "/settings/account"; label: string; icon: LucideIcon };
+type NavItem = {
+  to: "/" | "/users" | "/vaults" | "/settings/account";
+  label: string;
+  icon: LucideIcon;
+};
 
 function NavGroup({ label, items }: { label?: string; items: NavItem[] }) {
   return (
@@ -178,6 +185,7 @@ function Banners() {
 
 export function Shell() {
   const { t } = useTranslation();
+  const users = useUsersBrief();
   useLiveUpdates();
   return (
     <SidebarProvider>
@@ -188,7 +196,16 @@ export function Shell() {
           </div>
         </SidebarHeader>
         <SidebarContent>
-          <NavGroup items={[{ to: "/", label: t("nav.overview"), icon: LayoutDashboardIcon }]} />
+          <NavGroup
+            items={[
+              { to: "/", label: t("nav.overview"), icon: LayoutDashboardIcon },
+              // docs/06 §2: with a single user the user level is folded away.
+              ...(users.single
+                ? []
+                : [{ to: "/users" as const, label: t("nav.users"), icon: UsersIcon }]),
+              { to: "/vaults", label: t("nav.vaults"), icon: LibraryIcon },
+            ]}
+          />
           <NavGroup
             label={t("nav.settings")}
             items={[{ to: "/settings/account", label: t("nav.account"), icon: UserCogIcon }]}
