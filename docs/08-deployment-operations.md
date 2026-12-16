@@ -319,7 +319,7 @@ admin_password_file = "/secrets/couchdb_admin_password"   # 不存在时自动�
 [storage]
 path              = "/data/obsync.db"
 master_key_file   = "/data/master_key"                    # 不存在时自动生成（仅新安装）
-audit_retention   = "180d"
+audit_retention   = "180d"                                # 审计事件保留期，最短 1 天；每天清理一次（07 §5）
 
 [log]
 level             = "info"                        # 也接受按模块设置，如 "obsync::plane::admin=debug,info"
@@ -338,6 +338,7 @@ format            = "json"                        # 或 "pretty"
 | 必填项 | `sync.public_url` 缺失；`admin.access` 缺失 |
 | 管理入口 | `private` 模式下 `allowed_cidrs` 为空，或包含 `0.0.0.0/0`、`::/0`；`public` 模式下 `public_url` 缺失或不是 `https://` |
 | 监听 | 两个监听地址相同 |
+| 审计保留期 | `storage.audit_retention` 短于 1 天 |
 | 主密钥 | 文件内容不是 32 字节的 Base64 编码，或与控制存储中的校验值不匹配；文件缺失，但控制存储已经记录过主密钥 |
 | 机密文件 | 文件存在但为空 |
 | 初始管理员 | 需要创建初始管理员，但部署者设定的用户名或密码不满足策略 |

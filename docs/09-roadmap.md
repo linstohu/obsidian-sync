@@ -57,7 +57,7 @@
 - `doctor` 命令（已实现，见 [08 §4.1](08-deployment-operations.md)）
 - 备份与恢复：`obsync backup` / `restore` 与 `deploy/backup.sh` / `restore.sh`，运行中备份控制存储与 CouchDB 数据（已实现，见 [08 §7](08-deployment-operations.md)）
 - 指标与健康检查（已实现：`/healthz`、`/readyz`、`/metrics`，见 [08 §8](08-deployment-operations.md)）
-- 审计清理
+- 审计清理（已实现：按 `storage.audit_retention` 每天清理，见 [07 §5](07-data-model.md)）
 - 多架构镜像、SBOM 与签名、参考 `compose.yaml`
 - 端到端测试（Playwright + 真实 LiveSync 流量）
 - 部署文档；更新部署的步骤与 compose 本地修改已写入 [08 §6.1](08-deployment-operations.md)

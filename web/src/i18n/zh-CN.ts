@@ -216,6 +216,8 @@ export const zhCN: Resources = {
     device_updated: "修改了设备 {{subject}}",
     lockout_cleared: "解除了锁定",
     lockout_set: "锁定了地址",
+    system_audit_purged: "清理了过期的审计记录",
+    system_restored: "从备份恢复",
     sync_forbidden: "拒绝了同步请求",
     user_created: "创建了用户 {{subject}}",
     user_deleted: "删除了用户 {{subject}}",

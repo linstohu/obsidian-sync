@@ -22,6 +22,9 @@ describe("describe", () => {
       "Administrator bob deleted",
     );
     expect(auditSentence(row("device.token_rotated", null))).toBe("Device token rotated");
+    expect(auditSentence(row("system.audit_purged", { deleted: 3, before: 0 }))).toBe(
+      "Old audit entries removed",
+    );
   });
 
   it("falls back for unknown actions and kinds", () => {

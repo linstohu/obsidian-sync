@@ -219,6 +219,8 @@ export const en = {
     device_updated: "Device {{subject}} changed",
     lockout_cleared: "Lockout lifted",
     lockout_set: "Address locked out",
+    system_audit_purged: "Old audit entries removed",
+    system_restored: "Restored from a backup",
     sync_forbidden: "Sync request refused",
     user_created: "User {{subject}} created",
     user_deleted: "User {{subject}} deleted",

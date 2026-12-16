@@ -72,6 +72,21 @@ impl super::Store {
         let mut conn = self.pool().acquire().await?;
         append(&mut conn, record).await
     }
+
+    /// Deletes up to `limit` of the oldest audit events recorded before
+    /// `before` (ms since the epoch); returns how many were deleted.
+    pub async fn purge_audit_batch(&self, before: i64, limit: i64) -> Result<u64, StoreError> {
+        let deleted = sqlx::query(
+            "DELETE FROM audit_events WHERE id IN \
+             (SELECT id FROM audit_events WHERE ts < ? ORDER BY ts LIMIT ?)",
+        )
+        .bind(before)
+        .bind(limit)
+        .execute(self.pool())
+        .await?
+        .rows_affected();
+        Ok(deleted)
+    }
 }
 
 /// Appends `record` using `conn`, so callers can include it in the same

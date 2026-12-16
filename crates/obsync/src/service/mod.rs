@@ -4,6 +4,7 @@
 
 pub mod admin_auth;
 pub mod admins;
+pub mod audit_retention;
 pub mod backup;
 pub mod device_auth;
 pub mod devices;

@@ -202,6 +202,7 @@ CREATE INDEX audit_target ON audit_events(target_kind, target_id, ts);
 | 设备 | `device.created`、`device.updated`、`device.token_rotated`、`device.deleted`、`device.first_seen` | |
 | 同步 | `sync.forbidden` | 按设备 + 路由类别每 30 秒聚合 |
 | 系统 | `system.started`、`system.config_warning` | |
+| | `system.audit_purged` | 按保留期清理了审计事件；`detail` 含删除条数 `deleted` 与截止时间 `before`（毫秒） |
 | | `system.restored` | 控制存储从备份恢复；`detail` 含备份的 `created_at` 与 `installation_id` |
 
 ## 5. 约束
@@ -211,5 +212,5 @@ CREATE INDEX audit_target ON audit_events(target_kind, target_id, ts);
 - 设备的存储账号必须属于同一仓库，由领域层校验。
 - 认证通过条件：设备 `active` ∧ 仓库 `ready` ∧ 用户 `active`。
 - 不能删除最后一个管理员。
-- 审计保留期默认 180 天，后台任务按天清理。
+- 审计保留期由 `storage.audit_retention` 设定，默认 180 天，最短 1 天（更短时拒绝启动）。后台任务在启动 1 分钟后第一次清理，之后每 24 小时一次：删除时间早于“现在减去保留期”的审计事件，每批 1000 条，批与批之间让出写锁，避免长时间阻塞其他写入。删除了事件时写一条 `system.audit_purged` 并记 info 日志；没有可删的事件时什么也不写。删除不会缩小数据库文件，释放的空间由之后的写入复用。
 - 设备在线信息在内存中聚合，每 30 秒批量写入。

@@ -208,8 +208,14 @@ impl Config {
         if self.log.level.trim().is_empty() {
             errors.push("log.level must not be empty".to_owned());
         }
+        if self.storage.audit_retention < MIN_AUDIT_RETENTION {
+            errors.push("storage.audit_retention must be at least 1 day".to_owned());
+        }
     }
 }
+
+/// Shortest accepted `storage.audit_retention`.
+const MIN_AUDIT_RETENTION: std::time::Duration = std::time::Duration::from_secs(24 * 60 * 60);
 
 fn check_admin_url_scheme(errors: &mut Vec<String>, url: &Url) {
     if !matches!(url.scheme(), "http" | "https") {
@@ -450,6 +456,21 @@ mod tests {
         ))
         .unwrap();
         assert_eq!(config.storage.audit_retention.as_secs(), 30 * 24 * 60 * 60);
+    }
+
+    #[test]
+    fn audit_retention_shorter_than_a_day_is_rejected() {
+        let config = parse(&format!(
+            "{PRIVATE}\n[storage]\naudit_retention = \"12h\"\n"
+        ))
+        .unwrap();
+        let error = config.validate().unwrap_err();
+        assert!(error.to_string().contains("audit_retention"), "{error}");
+        let config = parse(&format!(
+            "{PRIVATE}\n[storage]\naudit_retention = \"1day\"\n"
+        ))
+        .unwrap();
+        config.validate().unwrap();
     }
 
     #[test]

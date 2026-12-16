@@ -19,8 +19,9 @@ use crate::{
     observe::{self, metrics::Metrics},
     plane, reconcile,
     service::{
-        admin_auth::AdminAuth, device_auth::DeviceAuthenticator, sync_activity::SyncActivity,
-        sync_auth_budget::SyncAuthGuard, sync_breaker::SyncBreaker, sync_limits::DeviceLimits,
+        admin_auth::AdminAuth, audit_retention::AuditRetention, device_auth::DeviceAuthenticator,
+        sync_activity::SyncActivity, sync_auth_budget::SyncAuthGuard, sync_breaker::SyncBreaker,
+        sync_limits::DeviceLimits,
     },
     store::{MasterKeyCheck, MigrationReport, Store},
 };
@@ -315,6 +316,9 @@ async fn serve(args: ConfigArgs) -> anyhow::Result<()> {
     let (stop, stopped) = tokio::sync::watch::channel(false);
     let reconciler_task = tokio::spawn(runner.run(stopped.clone()));
     let activity_task = tokio::spawn(activity.run(stopped.clone()));
+    let retention_task = tokio::spawn(
+        AuditRetention::new(store.clone(), config.storage.audit_retention).run(stopped.clone()),
+    );
     let events_task = tokio::spawn(plane::admin::events::watch(
         Arc::clone(&admin_state),
         stopped,
@@ -340,6 +344,7 @@ async fn serve(args: ConfigArgs) -> anyhow::Result<()> {
     for (name, task) in [
         ("reconciler", reconciler_task),
         ("activity", activity_task),
+        ("audit retention", retention_task),
         ("events", events_task),
     ] {
         if let Err(error) = task.await {
