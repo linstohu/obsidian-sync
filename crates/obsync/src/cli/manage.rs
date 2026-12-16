@@ -6,7 +6,10 @@
 //! (they would leak through `ps` and shell history): they are read from
 //! stdin or generated and shown once.
 
-use std::io::{BufRead as _, IsTerminal as _};
+use std::{
+    io::{BufRead as _, IsTerminal as _},
+    path::Path,
+};
 
 /// `println!` that ignores write errors, so that piping into `head` or a
 /// closed pager does not panic after the command has already succeeded.
@@ -485,6 +488,91 @@ fn shell_quote(value: &str) -> String {
     } else {
         format!("'{}'", value.replace('\'', r"'\''"))
     }
+}
+
+/// Writes a backup of the control store (docs/08 §7.1). Does not migrate.
+pub(super) async fn backup(args: ConfigArgs, output: &Path) -> anyhow::Result<()> {
+    let config = prepare_quiet(&args)?;
+    let path = &config.storage.path;
+    let store = Store::open_existing(path)
+        .await
+        .with_context(|| format!("failed to open control store {}", path.display()))?;
+    let result = async {
+        let key = if store.has_master_key().await? {
+            Some(verified_master_key(&config, &store).await?)
+        } else {
+            None
+        };
+        Ok::<_, anyhow::Error>(service::backup::create(&store, key.as_ref(), output).await?)
+    }
+    .await;
+    store.close().await;
+    let backup = result?;
+
+    let m = &backup.manifest;
+    outln!("control store backed up");
+    outln!("  created:      {}", m.created_at);
+    outln!("  schema:       {}", m.schema_version);
+    outln!(
+        "  contents:     {} admins, {} users, {} vaults, {} devices",
+        m.counts.admins,
+        m.counts.users,
+        m.counts.vaults,
+        m.counts.devices
+    );
+    outln!(
+        "  master key:   {} (not included; keep it separately)",
+        m.master_key_fingerprint
+            .as_deref()
+            .unwrap_or("none recorded")
+    );
+    outln!("{}", backup.dir.display());
+    Ok(())
+}
+
+/// Restores the control store from a backup (docs/08 §7.2).
+pub(super) async fn restore(
+    args: ConfigArgs,
+    source: &Path,
+    master_key: Option<&Path>,
+    force: bool,
+) -> anyhow::Result<()> {
+    let config = prepare_quiet(&args)?;
+    let restored = service::backup::restore(
+        source,
+        service::backup::RestoreTarget {
+            store: &config.storage.path,
+            master_key_file: &config.storage.master_key_file,
+            install_master_key: master_key,
+            force,
+        },
+    )
+    .await?;
+
+    let m = &restored.manifest;
+    outln!("control store restored from the backup of {}", m.created_at);
+    outln!(
+        "  contents:     {} admins, {} users, {} vaults, {} devices",
+        m.counts.admins,
+        m.counts.users,
+        m.counts.vaults,
+        m.counts.devices
+    );
+    if restored.master_key_installed {
+        outln!(
+            "  master key:   installed at {}",
+            config.storage.master_key_file.display()
+        );
+    }
+    if let Some(aside) = &restored.moved_aside {
+        outln!("  replaced store moved to {}", aside.display());
+    }
+    if restored.migration_pending {
+        outln!("  the backup uses an older schema; `obsync serve` migrates it on start");
+    }
+    outln!();
+    outln!("Start obsync; the reconciler then brings CouchDB in line with the restored store.");
+    Ok(())
 }
 
 /// Coarse relative time, e.g. `3m ago`; `-` when absent.

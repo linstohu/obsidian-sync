@@ -202,6 +202,7 @@ CREATE INDEX audit_target ON audit_events(target_kind, target_id, ts);
 | 设备 | `device.created`、`device.updated`、`device.token_rotated`、`device.deleted`、`device.first_seen` | |
 | 同步 | `sync.forbidden` | 按设备 + 路由类别每 30 秒聚合 |
 | 系统 | `system.started`、`system.config_warning` | |
+| | `system.restored` | 控制存储从备份恢复；`detail` 含备份的 `created_at` 与 `installation_id` |
 
 ## 5. 约束
 

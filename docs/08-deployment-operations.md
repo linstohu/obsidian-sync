@@ -424,7 +424,8 @@ docker compose -f deploy/compose.yaml exec obsync obsync device list
 | `obsync version` | 版本与构建信息 |
 | `obsync init` | （M5，尚未实现）交互式生成 `config.toml` 与 `compose.yaml` |
 | `obsync doctor` | （M5，尚未实现）检查配置、机密、控制存储、CouchDB 连接与配置、CouchDB 是否从外部可达、监听地址 |
-| `obsync backup <输出路径>` | （M5，尚未实现）生成控制存储一致性快照并打包清单 |
+| `obsync backup <输出目录>` | 运行中生成控制存储的一致性快照与清单（§7.1）。完整备份用 `deploy/backup.sh` |
+| `obsync restore <备份目录>` | 服务停止时放回控制存储（§7.2）。完整恢复用 `deploy/restore.sh` |
 
 说明：
 
@@ -531,17 +532,104 @@ services:
 
 ## 7. 备份与恢复
 
-**一句话**：三样东西要一起备份，缺一样都会有损失。
+**一句话**：三样东西要一起备份，缺一样都会有损失。用 `deploy/backup.sh` 一条命令在**不停机**的情况下备份全部三样；恢复时先停止服务，再用 `deploy/restore.sh` 放回。
 
-| 内容 | 方法 | 缺了会怎样 |
+| 内容 | 在哪里 | 缺了会怎样 |
 |---|---|---|
-| 控制存储 | `obsync backup`（M5 实现，可在运行中执行） | 所有设备都无法认证 |
-| CouchDB 数据 | 停止写入后快照数据卷，或复制到另一个 CouchDB | 笔记需要从设备重新上传 |
-| 主密钥 | 与上述备份**分开**保管 | 存储账号密码无法解密（可以通过轮换全部存储账号恢复） |
+| 控制存储 | 数据卷 `obsync-data` 中的 `obsync.db` | 用户、仓库、设备全部丢失，所有设备都无法认证 |
+| 主密钥 | 数据卷 `obsync-data` 中的 `master_key` | 已初始化的控制存储拒绝启动（§3.1），控制存储备份无法使用 |
+| 笔记数据 | 数据卷 `couchdb-data` | 笔记需要从设备重新上传 |
 
-`obsync backup` 实现之前，用停机备份：先 `docker compose -f deploy/compose.yaml stop`，再复制三个命名卷的内容，然后 `start`。备份中含主密钥，存放时注意保密，不要放在仓库目录里。
+CouchDB 管理员密码（`obsync-secrets`）不需要备份：CouchDB 管理员不保存在 `couchdb-data` 中，官方镜像在创建容器时按密码文件写入容器内的 `etc/local.d/docker.ini`。密码文件丢失时 obsync 会生成新的，见 §7.3。
 
-**恢复**：放回控制存储与 CouchDB 数据卷、放回主密钥 → 启动 → 调和器自动修复两者之间的差异。
+### 7.1 备份
+
+在仓库根目录执行：
+
+```sh
+deploy/backup.sh ~/obsync-backups                          # 控制存储 + 笔记数据
+deploy/backup.sh ~/obsync-backups --master-key-to <路径>   # 同时把主密钥导出到另一个位置
+```
+
+生成目录 `~/obsync-backups/obsync-backup-<UTC 时间>/`：
+
+| 文件 | 内容 | 怎么得到 |
+|---|---|---|
+| `control/obsync.db` | 控制存储的一致性快照 | `obsync backup`（`VACUUM INTO`，运行中执行） |
+| `control/manifest.json` | 备份清单，见下文 | `obsync backup` |
+| `couchdb/indexes.tar` | CouchDB 视图索引（`data/.shards`） | 运行中复制数据卷 |
+| `couchdb/data.tar` | CouchDB 数据文件（`data/shards` 与系统数据库） | 运行中复制数据卷，在索引之后 |
+| `SHA256SUMS` | 以上文件的校验和 | 脚本生成 |
+
+- **不停机**：控制存储用 SQLite 的 `VACUUM INTO` 生成事务一致的快照；CouchDB 的文件是只追加格式，官方说明可以在运行中随时复制，并要求先复制索引、再复制数据文件（索引比数据新会触发索引全量重建）。
+- **主密钥默认不放进备份目录**：拿到备份目录和主密钥的人能解密存储账号密码。用 `--master-key-to` 导出到另一个位置（例如另一块盘或密码管理器的附件），文件权限 `0600`。主密钥不会变化，导出一次、妥善保管即可；`manifest.json` 中的 `master_key_fingerprint` 用于确认手头的主密钥属于这份备份。
+- 备份目录权限 `0700`。
+- 备份文件不会自动清理，按需删除旧备份。
+
+**`obsync backup <输出目录>`**：脚本的第一步，也可以单独使用。它只备份控制存储，在 `<输出目录>` 下生成 `obsync-backup-<UTC 时间>/`，含 `obsync.db` 与 `manifest.json`，最后一行输出该目录的路径。它不执行迁移，控制存储的结构版本高于程序支持的版本时拒绝。在容器中执行时，输出目录要在数据卷内（如 `/data/backups`），再用 `docker compose cp` 取出，`backup.sh` 就是这样做的。
+
+`manifest.json` 示例：
+
+```json
+{
+  "format": 1,
+  "kind": "control_store",
+  "created_at": "2026-12-17T03:00:00Z",
+  "obsync_version": "0.5.0",
+  "schema_version": 2,
+  "installation_id": "0193c7…",
+  "master_key_fingerprint": "sha256:3f9a1c0d5e7b2a46",
+  "files": { "obsync.db": "sha256:…" },
+  "counts": { "admins": 1, "users": 1, "vaults": 2, "devices": 3 },
+  "vaults": [ { "name": "Notes", "couch_db": "v_0193c7…" } ]
+}
+```
+
+- `master_key_fingerprint` 是主密钥 SHA-256 的前 8 字节，不能由它推算出主密钥。
+- `counts` 与 `vaults` 用于恢复后核对；清单中不含任何机密。
+
+### 7.2 恢复
+
+恢复会**覆盖**当前的控制存储与笔记数据。在备份之后新增的设备、仓库和修改都会丢失；被覆盖的控制存储会先移到 `backups/obsync.db.before-restore.<毫秒时间戳>`。
+
+```sh
+deploy/restore.sh ~/obsync-backups/obsync-backup-<时间>    # 1. 停止服务，放回控制存储与笔记数据
+docker compose -f deploy/compose.yaml up -d                # 2. 启动，调和器自动修复两者之间的差异
+```
+
+`restore.sh` 依次：
+
+1. 用 `SHA256SUMS` 校验备份文件，任何一个不匹配就停止，不做任何修改。
+2. 停止两个服务（容器还不存在时先创建）。
+3. 在临时容器中执行 `obsync restore`（见下文）放回控制存储。
+4. 清空 `couchdb-data` 数据卷，先解开 `data.tar` 再解开 `indexes.tar`，保留文件属主。
+
+可选参数：`--master-key <文件>` 在主密钥缺失时放回导出的主密钥；`--couchdb-only` 只恢复笔记数据（§7.3）。
+
+**`obsync restore <备份目录> [--master-key <文件>] [--force]`**：`restore.sh` 用 `docker compose run --rm --no-deps --user 0:0` 在一个临时容器中执行它（以 root 运行才能读取属主为部署者的备份目录；放回的文件会交还给数据目录的属主）。此时 `serve` 不能在运行：控制存储的 `-wal` 或 `-shm` 文件存在时视为仍在使用而拒绝，确认服务已停止、文件是崩溃遗留时才用 `--force`。它：
+
+1. 校验 `manifest.json` 与 `obsync.db` 的校验和。
+2. 备份的结构版本高于程序支持的版本时拒绝；低于时照常恢复，下次启动时自动迁移。
+3. 用 `storage.master_key_file` 中的主密钥验证备份（§2.1 的校验值）。文件不存在时，安装 `--master-key` 给出的主密钥（指纹必须与清单一致）；文件已存在时绝不覆盖，`--master-key` 与它不一致就拒绝；仍然没有，或者不匹配，就拒绝并提示需要的 `master_key_fingerprint`。绝不生成新主密钥。
+4. 把现有的 `obsync.db`（连同 `-wal`、`-shm`）移到 `backups/obsync.db.before-restore.<毫秒时间戳>`，再把备份复制到 `storage.path`，权限 `0600`。
+5. 写审计 `system.restored`（`detail` 含备份的 `created_at` 与 `installation_id`）。
+
+在全新的机器上恢复：按 §2.3 的第 1–2 步准备代码与配置，构建镜像（`docker compose -f deploy/compose.yaml build`），然后：
+
+```sh
+deploy/restore.sh <备份目录> --master-key <导出的主密钥>
+docker compose -f deploy/compose.yaml up -d
+```
+
+CouchDB 管理员密码会重新生成，不影响恢复（见 §7 开头）。
+
+### 7.3 只丢了某一样时
+
+| 丢失 | 处理 |
+|---|---|
+| 主密钥（控制存储还在） | 放回导出的主密钥。没有导出过就无法恢复这份控制存储：只能清空 `obsync-data` 重新部署，重新创建用户、仓库与设备，笔记从设备重新上传 |
+| CouchDB 管理员密码文件 | obsync 启动时生成新密码。CouchDB 容器只在创建时写入管理员，所以必须整体重建（`down` 再 `up -d`，§6.1）才会改用新密码；只 `restart` 时 CouchDB 仍认旧密码，obsync 拒绝启动（§3.1） |
+| 笔记数据（控制存储还在） | 只恢复 `couchdb/`：`restore.sh --couchdb-only`；或者清空 `couchdb-data`，由调和器重建空数据库，再在保存完整笔记的设备上执行“覆盖服务器” |
 
 ## 8. 可观测性
 

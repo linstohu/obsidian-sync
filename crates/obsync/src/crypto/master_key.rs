@@ -16,10 +16,13 @@ use chacha20poly1305::{
     KeyInit as _, XChaCha20Poly1305, XNonce,
     aead::{Aead as _, Generate as _, Payload},
 };
+use sha2::{Digest as _, Sha256};
 use zeroize::Zeroizing;
 
 const KEY_LEN: usize = 32;
 const NONCE_LEN: usize = 24;
+/// Bytes of the key's SHA-256 shown as its fingerprint.
+const FINGERPRINT_LEN: usize = 8;
 
 #[derive(Debug, thiserror::Error)]
 pub enum MasterKeyError {
@@ -41,6 +44,7 @@ pub enum MasterKeyError {
 /// printed by `Debug`.
 pub struct MasterKey {
     cipher: XChaCha20Poly1305,
+    fingerprint: [u8; FINGERPRINT_LEN],
 }
 
 impl fmt::Debug for MasterKey {
@@ -75,7 +79,10 @@ impl MasterKey {
             return None;
         }
         let cipher = XChaCha20Poly1305::new_from_slice(bytes).ok()?;
-        Some(Self { cipher })
+        Some(Self {
+            cipher,
+            fingerprint: fingerprint_of(bytes),
+        })
     }
 
     /// Generates a fresh random key and returns it with its Base64 text form.
@@ -84,8 +91,21 @@ impl MasterKey {
         let text = Zeroizing::new(STANDARD.encode(*bytes));
         let key = Self {
             cipher: XChaCha20Poly1305::new(&(*bytes).into()),
+            fingerprint: fingerprint_of(&*bytes),
         };
         (key, text)
+    }
+
+    /// Identifies the key without revealing it: `sha256:` followed by the
+    /// first 8 bytes of the key's SHA-256 in hex. Lets an operator tell
+    /// which saved key belongs to a backup.
+    pub fn fingerprint(&self) -> String {
+        let hex: String = self
+            .fingerprint
+            .iter()
+            .map(|byte| format!("{byte:02x}"))
+            .collect();
+        format!("sha256:{hex}")
     }
 
     /// Encrypts `plaintext`, binding it to `aad`.
@@ -127,9 +147,30 @@ impl MasterKey {
     }
 }
 
+fn fingerprint_of(bytes: &[u8]) -> [u8; FINGERPRINT_LEN] {
+    let digest = Sha256::digest(bytes);
+    let mut fingerprint = [0; FINGERPRINT_LEN];
+    fingerprint.copy_from_slice(&digest[..FINGERPRINT_LEN]);
+    fingerprint
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn fingerprint_is_stable_and_distinct() {
+        let (key, text) = MasterKey::generate();
+        let again = MasterKey::from_base64(&text).unwrap();
+        assert_eq!(key.fingerprint(), again.fingerprint());
+        assert!(key.fingerprint().starts_with("sha256:"));
+        assert_eq!(key.fingerprint().len(), "sha256:".len() + 16);
+        let (other, _) = MasterKey::generate();
+        assert_ne!(key.fingerprint(), other.fingerprint());
+        // Known value: SHA-256 of 32 zero bytes starts with 66687aadf862bd77.
+        let zero = MasterKey::from_bytes(&[0; 32]).unwrap();
+        assert_eq!(zero.fingerprint(), "sha256:66687aadf862bd77");
+    }
 
     #[test]
     fn seal_and_open_round_trip() {

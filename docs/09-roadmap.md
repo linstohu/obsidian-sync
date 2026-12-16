@@ -53,7 +53,8 @@
 
 ### M5 · 交付
 
-- `init`、`doctor`、`backup` 命令
+- `init`、`doctor` 命令
+- 备份与恢复：`obsync backup` / `restore` 与 `deploy/backup.sh` / `restore.sh`，运行中备份控制存储与 CouchDB 数据（[08 §7](08-deployment-operations.md)）
 - 指标、健康检查、审计清理
 - 多架构镜像、SBOM 与签名、参考 `compose.yaml`
 - 端到端测试（Playwright + 真实 LiveSync 流量）

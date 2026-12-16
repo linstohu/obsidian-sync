@@ -79,6 +79,27 @@ enum Command {
         #[command(subcommand)]
         command: manage::DeviceCommand,
     },
+    /// Write a consistent backup of the control store while obsync runs.
+    Backup {
+        #[command(flatten)]
+        config: ConfigArgs,
+        /// Directory in which to create `obsync-backup-<UTC time>/`.
+        output: PathBuf,
+    },
+    /// Restore the control store from a backup. obsync must be stopped.
+    Restore {
+        #[command(flatten)]
+        config: ConfigArgs,
+        /// A directory written by `obsync backup`.
+        backup: PathBuf,
+        /// Saved master key to install when `storage.master_key_file` is missing.
+        #[arg(long)]
+        master_key: Option<PathBuf>,
+        /// Restore even though the store's -wal/-shm files exist (left over
+        /// from a crash). Never use while obsync is running.
+        #[arg(long)]
+        force: bool,
+    },
     /// Print version information.
     Version,
 }
@@ -108,6 +129,13 @@ pub async fn run() -> anyhow::Result<()> {
         Command::User { config, command } => manage::user(config, command).await,
         Command::Vault { config, command } => manage::vault(config, command).await,
         Command::Device { config, command } => manage::device(config, command).await,
+        Command::Backup { config, output } => manage::backup(config, &output).await,
+        Command::Restore {
+            config,
+            backup,
+            master_key,
+            force,
+        } => manage::restore(config, &backup, master_key.as_deref(), force).await,
         Command::Version => {
             println!("obsync {}", env!("CARGO_PKG_VERSION"));
             Ok(())

@@ -18,6 +18,7 @@ use crate::crypto::{MasterKey, MasterKeyError};
 mod admins;
 mod alerts;
 mod audit;
+mod backup;
 mod devices;
 mod overview;
 mod reconcile;
@@ -28,6 +29,7 @@ mod vaults;
 pub use admins::{AdminDeletion, AdminRow, NewAdmin};
 pub use alerts::{AlertFilter, AlertRow, NewAlert, Severity};
 pub use audit::{ActorKind, AuditFilter, AuditRecord, AuditRow};
+pub use backup::{Inventory, InventoryVault, install_restored, match_owner, side_files};
 pub use devices::{
     DeviceChanges, DeviceConnectionRow, DeviceCredentialRow, DeviceFilter, DeviceSeen,
     DeviceSummary, NewDevice,
@@ -80,6 +82,8 @@ pub enum StoreError {
     MasterKeyMismatch,
     #[error(transparent)]
     MasterKey(#[from] MasterKeyError),
+    #[error("control store {0} does not exist")]
+    Missing(PathBuf),
 }
 
 /// Outcome of [`Store::verify_master_key`].
@@ -113,9 +117,24 @@ impl Store {
     /// migrations. An existing store is snapshotted before migrating.
     pub async fn open(path: &Path) -> Result<(Self, MigrationReport), StoreError> {
         prepare_file(path)?;
+        let store = Self::connect(path, true).await?;
+        let report = store.migrate(path).await?;
+        Ok((store, report))
+    }
+
+    /// Opens an existing store without creating or migrating it, for
+    /// backup and restore. Callers check [`Store::schema_version`].
+    pub async fn open_existing(path: &Path) -> Result<Self, StoreError> {
+        if !path.is_file() {
+            return Err(StoreError::Missing(path.to_owned()));
+        }
+        Self::connect(path, false).await
+    }
+
+    async fn connect(path: &Path, create: bool) -> Result<Self, StoreError> {
         let options = SqliteConnectOptions::new()
             .filename(path)
-            .create_if_missing(true)
+            .create_if_missing(create)
             .journal_mode(SqliteJournalMode::Wal)
             .synchronous(SqliteSynchronous::Normal)
             .foreign_keys(true)
@@ -124,9 +143,22 @@ impl Store {
             .max_connections(4)
             .connect_with(options)
             .await?;
-        let store = Self { pool };
-        let report = store.migrate(path).await?;
-        Ok((store, report))
+        Ok(Self { pool })
+    }
+
+    /// The newest schema version applied to this store (0 for an empty file).
+    pub async fn schema_version(&self) -> Result<i64, StoreError> {
+        Ok(self
+            .applied_versions()
+            .await?
+            .into_iter()
+            .max()
+            .unwrap_or(0))
+    }
+
+    /// The newest schema version this build knows.
+    pub fn supported_schema_version() -> i64 {
+        MIGRATOR.iter().map(|m| m.version).max().unwrap_or(0)
     }
 
     pub fn pool(&self) -> &SqlitePool {
@@ -140,7 +172,7 @@ impl Store {
 
     async fn migrate(&self, path: &Path) -> Result<MigrationReport, StoreError> {
         let applied = self.applied_versions().await?;
-        let supported = MIGRATOR.iter().map(|m| m.version).max().unwrap_or(0);
+        let supported = Self::supported_schema_version();
         if let Some(&newest) = applied.iter().max()
             && newest > supported
         {
