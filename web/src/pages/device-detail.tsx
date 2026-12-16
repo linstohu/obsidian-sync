@@ -12,6 +12,7 @@ import { Confirm } from "@/components/confirm";
 import { ConnectionPanel } from "@/components/connection-panel";
 import { DevicePresence } from "@/components/device-presence";
 import { ErrorAlert } from "@/components/error-alert";
+import { HistoryLink } from "@/components/history-link";
 import { PageHeader } from "@/components/page-header";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
@@ -184,7 +185,12 @@ export function DeviceDetailPage({ deviceId }: { deviceId: string }) {
       <PageHeader
         title={device.name}
         description={`${device.vault_name} · ${device.user_name}`}
-        actions={<RenameDialog device={device} />}
+        actions={
+          <>
+            <HistoryLink kind="device" id={device.id} />
+            <RenameDialog device={device} />
+          </>
+        }
       />
       <div className="-mt-4">
         <DevicePresence device={device} />

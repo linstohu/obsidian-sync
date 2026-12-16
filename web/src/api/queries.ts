@@ -101,3 +101,41 @@ export const devicesListQuery = (filter: DeviceFilter) =>
     initialPageParam: undefined as string | undefined,
     getNextPageParam: nextCursor,
   });
+
+export type AuditFilter = {
+  /** An action prefix ending in `.`, e.g. `vault.`. */
+  category?: string | undefined;
+  actor?: string | undefined;
+  /** Milliseconds back from now. */
+  span?: number | undefined;
+  targetKind?: string | undefined;
+  targetId?: string | undefined;
+};
+
+export const auditListQuery = (filter: AuditFilter) =>
+  infiniteQueryOptions({
+    queryKey: ["audit", "list", filter],
+    queryFn: ({ pageParam }) =>
+      call(
+        api.GET("/api/audit", {
+          params: {
+            query: {
+              limit: PAGE,
+              cursor: pageParam,
+              action: filter.category,
+              actor_kind: filter.actor,
+              from: filter.span === undefined ? undefined : Date.now() - filter.span,
+              target_kind: filter.targetKind,
+              target_id: filter.targetId,
+            },
+          },
+        }),
+      ),
+    initialPageParam: undefined as string | undefined,
+    getNextPageParam: nextCursor,
+  });
+
+export const adminsQuery = queryOptions({
+  queryKey: ["admins"],
+  queryFn: () => call(api.GET("/api/admins")),
+});

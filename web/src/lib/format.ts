@@ -46,3 +46,13 @@ export function formatBytes(bytes: number | null | undefined): string {
     maximumFractionDigits: value < 10 && unit > 0 ? 1 : 0,
   }).format(value);
 }
+
+/** "Wednesday, 16 December 2026": a heading for one day of entries. */
+export function formatDay(ms: number): string {
+  return new Intl.DateTimeFormat(i18n.language, { dateStyle: "full" }).format(ms);
+}
+
+/** "09:30:12". */
+export function formatTime(ms: number): string {
+  return new Intl.DateTimeFormat(i18n.language, { timeStyle: "medium" }).format(ms);
+}

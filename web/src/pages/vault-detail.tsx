@@ -18,6 +18,7 @@ import { ApiError, api, call, type Schemas } from "@/api/client";
 import { devicesListQuery, vaultQuery } from "@/api/queries";
 import { DangerDialog } from "@/components/danger-dialog";
 import { ErrorAlert } from "@/components/error-alert";
+import { HistoryLink } from "@/components/history-link";
 import { EmptyState, LoadMore } from "@/components/list-parts";
 import { PageHeader } from "@/components/page-header";
 import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert";
@@ -298,7 +299,12 @@ export function VaultDetailPage({ vaultId }: { vaultId: string }) {
       <PageHeader
         title={vault.name}
         description={users.single ? undefined : vault.user_name}
-        actions={<RenameDialog vault={vault} />}
+        actions={
+          <>
+            <HistoryLink kind="vault" id={vault.id} />
+            <RenameDialog vault={vault} />
+          </>
+        }
       />
       <div className="-mt-4">
         <VaultState vault={vault} />

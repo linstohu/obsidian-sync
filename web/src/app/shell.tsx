@@ -8,6 +8,9 @@ import {
   LogOutIcon,
   type LucideIcon,
   MonitorSmartphoneIcon,
+  ScrollTextIcon,
+  ServerIcon,
+  ShieldIcon,
   TriangleAlertIcon,
   UserCogIcon,
   UsersIcon,
@@ -50,7 +53,15 @@ import { LANGUAGES, type Language } from "@/i18n/resources";
 import { useUsersBrief } from "@/pages/vaults";
 
 type NavItem = {
-  to: "/" | "/users" | "/vaults" | "/devices" | "/settings/account";
+  to:
+    | "/"
+    | "/users"
+    | "/vaults"
+    | "/devices"
+    | "/audit"
+    | "/settings/account"
+    | "/settings/admins"
+    | "/settings/system";
   label: string;
   icon: LucideIcon;
 };
@@ -206,11 +217,16 @@ export function Shell() {
                 : [{ to: "/users" as const, label: t("nav.users"), icon: UsersIcon }]),
               { to: "/vaults", label: t("nav.vaults"), icon: LibraryIcon },
               { to: "/devices", label: t("nav.devices"), icon: MonitorSmartphoneIcon },
+              { to: "/audit", label: t("nav.audit"), icon: ScrollTextIcon },
             ]}
           />
           <NavGroup
             label={t("nav.settings")}
-            items={[{ to: "/settings/account", label: t("nav.account"), icon: UserCogIcon }]}
+            items={[
+              { to: "/settings/account", label: t("nav.account"), icon: UserCogIcon },
+              { to: "/settings/admins", label: t("nav.admins"), icon: ShieldIcon },
+              { to: "/settings/system", label: t("nav.system"), icon: ServerIcon },
+            ]}
           />
         </SidebarContent>
         <SidebarFooter>

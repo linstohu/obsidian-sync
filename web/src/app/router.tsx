@@ -13,12 +13,15 @@ import { loadMe, meQuery } from "@/auth/session";
 import { Toaster } from "@/components/ui/sonner";
 import { TooltipProvider } from "@/components/ui/tooltip";
 import { AccountPage } from "@/pages/account";
+import { AdminsPage } from "@/pages/admins";
+import { AuditPage, validateAuditSearch } from "@/pages/audit";
 import { DeviceDetailPage } from "@/pages/device-detail";
 import { NewDevicePage } from "@/pages/device-new";
 import { DevicesPage, validateDeviceSearch } from "@/pages/devices";
 import { LoginPage, safeRedirect } from "@/pages/login";
 import { OverviewPage } from "@/pages/overview";
 import { ForcedPasswordPage } from "@/pages/password";
+import { SystemPage } from "@/pages/system";
 import { UserDetailPage } from "@/pages/user-detail";
 import { UsersPage } from "@/pages/users";
 import { VaultDetailPage } from "@/pages/vault-detail";
@@ -143,6 +146,24 @@ const deviceRoute = createRoute({
     return <DeviceDetailPage deviceId={deviceRoute.useParams().deviceId} />;
   },
 });
+const auditRoute = createRoute({
+  getParentRoute: () => appRoute,
+  path: "/audit",
+  validateSearch: validateAuditSearch,
+  component: function Audit() {
+    return <AuditPage search={auditRoute.useSearch()} />;
+  },
+});
+const adminsRoute = createRoute({
+  getParentRoute: () => appRoute,
+  path: "/settings/admins",
+  component: AdminsPage,
+});
+const systemRoute = createRoute({
+  getParentRoute: () => appRoute,
+  path: "/settings/system",
+  component: SystemPage,
+});
 const accountRoute = createRoute({
   getParentRoute: () => appRoute,
   path: "/settings/account",
@@ -162,7 +183,10 @@ export const router = createRouter({
       devicesRoute,
       newDeviceRoute,
       deviceRoute,
+      auditRoute,
       accountRoute,
+      adminsRoute,
+      systemRoute,
     ]),
   ]),
   context: { queryClient },

@@ -17,3 +17,6 @@ export const noteText = z
   .string()
   .trim()
   .refine((v) => [...v].length <= 1000);
+
+/** `^[a-z0-9][a-z0-9._-]{1,31}$` */
+export const adminName = z.string().regex(/^[a-z0-9][a-z0-9._-]{1,31}$/);

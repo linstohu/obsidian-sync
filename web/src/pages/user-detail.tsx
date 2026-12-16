@@ -11,6 +11,7 @@ import { ApiError, api, call } from "@/api/client";
 import { userQuery, vaultsListQuery } from "@/api/queries";
 import { DangerDialog } from "@/components/danger-dialog";
 import { ErrorAlert } from "@/components/error-alert";
+import { HistoryLink } from "@/components/history-link";
 import { EmptyState, LoadMore } from "@/components/list-parts";
 import { PageHeader } from "@/components/page-header";
 import { Button } from "@/components/ui/button";
@@ -192,7 +193,12 @@ export function UserDetailPage({ userId }: { userId: string }) {
       <PageHeader
         title={user.display_name}
         description={user.note ?? undefined}
-        actions={<EditUserDialog user={user} />}
+        actions={
+          <>
+            <HistoryLink kind="user" id={user.id} />
+            <EditUserDialog user={user} />
+          </>
+        }
       />
       <div className="-mt-4 flex items-center gap-2">
         <code className="font-mono text-xs text-muted-foreground">{user.name}</code>
