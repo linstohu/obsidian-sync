@@ -99,6 +99,7 @@ pub async fn require_session(
     {
         return ApiError::password_change_required().into_response();
     }
+    tracing::Span::current().record("admin_id", session.admin_id.as_str());
     let mut request = request;
     request.extensions_mut().insert(session);
     next.run(request).await
@@ -160,6 +161,7 @@ pub async fn login(
         .auth
         .login(&body.username, &body.password, context.caller())
         .await?;
+    tracing::Span::current().record("admin_id", logged_in.session.admin_id.as_str());
     let mut response = Json(me(&state, &logged_in.session)).into_response();
     set_cookie(&mut response, context.client, &logged_in.token, false);
     Ok(response)

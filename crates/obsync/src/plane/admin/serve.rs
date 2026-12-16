@@ -134,6 +134,9 @@ async fn handle(
         Admission::Admit(client) => {
             let mut request = request.map(Body::new);
             request.extensions_mut().insert(client);
+            request
+                .extensions_mut()
+                .insert(crate::observe::http::ClientIp(client.ip));
             request.extensions_mut().insert(ConnectInfo(peer));
             router
                 .oneshot(request)

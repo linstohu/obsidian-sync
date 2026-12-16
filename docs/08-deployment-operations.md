@@ -702,7 +702,22 @@ CouchDB 管理员密码会重新生成，不影响恢复（见 §7 开头）。
 
 ## 8. 可观测性
 
-**日志**：默认 JSON（`log.format = "pretty"` 改为便于阅读的格式）；每条请求日志包含 `request_id`、`plane`、`device_id` 或 `admin_id`、`vault_id`、路由类别、状态码、耗时、上下行字节数、客户端 IP。排查时常用的命令见 [10 §7](10-faq.md)。
+**日志**：默认 JSON（`log.format = "pretty"` 改为便于阅读的格式）。每个请求在响应体发送完毕（或连接中断）时写一条 `request completed`，字段如下。排查时常用的命令见 [10 §7](10-faq.md)。
+
+| 字段 | 说明 |
+|---|---|
+| `request_id` | 每个请求新生成，同时作为响应头 `X-Request-Id` 返回；客户端提供的值被忽略 |
+| `plane` | `sync` 或 `admin` |
+| `method` | HTTP 方法 |
+| `route` | 同步面：路由类别（如 `changes`、`bulk_docs`，被拒绝时为拒绝类别，见 [10 §7.3](10-faq.md)）。管理面：路由模板（如 `/api/vaults/{id}`），控制台页面为 `console`。认证前被拒绝的请求没有这一项。不记录实际路径：同步面的路径含文档 ID |
+| `client_ip` | 客户端地址；经可信代理时取转发头中的地址（§3.2） |
+| `device_id`、`vault_id` | 同步面，设备认证成功后 |
+| `admin_id` | 管理面，登录成功或会话有效时 |
+| `status` | 响应状态码 |
+| `latency_ms` | 从收到请求到发出响应头的时间（与指标相同） |
+| `duration_ms` | 到响应体发送完毕的时间；长轮询的挂起时间计在这里 |
+| `bytes_up`、`bytes_down` | 请求体与响应体的字节数，不含 HTTP 头 |
+| `aborted` | 仅在响应体未发送完毕连接就中断时出现，值为 `true` |
 
 **指标**：`/metrics`，Prometheus 文本格式，在管理面（`8081`）上。需要登录，或者来源地址在 `admin.metrics_cidrs` 中（与 `/readyz` 相同）；`private` 模式下来源还必须先通过 `allowed_cidrs`（§3.2）。
 

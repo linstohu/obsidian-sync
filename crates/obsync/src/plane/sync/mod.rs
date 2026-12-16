@@ -123,6 +123,7 @@ async fn handle(
 ) -> Response {
     let ip = net::client_ip(peer.ip(), request.headers(), &state.trusted_proxies);
     let span = tracing::Span::current();
+    span.record("client_ip", tracing::field::display(ip));
     let slot = request.extensions().get::<RouteSlot>().cloned();
     let record_route = |route: &'static str| {
         span.record("route", route);
@@ -170,6 +171,7 @@ async fn handle(
     drop(token);
     state.auth_guard.succeeded(&login, ip);
     span.record("device_id", device.device_id.as_str());
+    span.record("vault_id", device.vault_id.as_str());
     let user_agent = request
         .headers()
         .get(header::USER_AGENT)
