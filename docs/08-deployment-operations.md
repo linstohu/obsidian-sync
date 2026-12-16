@@ -20,7 +20,7 @@ obsync 只监听 HTTP。TLS、域名、反向代理、VPN 由部署者提供；�
 admin.access = "private"，allowed_cidrs = ["127.0.0.1/32", "172.31.253.1/32"]
 ```
 
-使用参考 compose 时，发布在宿主机 `127.0.0.1:8081` 上的连接由 Docker 转发，obsync 看到的来源是 compose 网络的网关 `172.31.253.1`，因此要把它加入 `allowed_cidrs`；否则连接会被直接关闭，浏览器只显示无法连接。8081 只绑定宿主机的 127.0.0.1，加入网关地址不会让外部可达。直接在宿主机上运行 obsync（不经 Docker）时只需要 `127.0.0.1/32`。
+使用参考 compose 时，发布在宿主机 `127.0.0.1:8081` 上的连接由 Docker 转发，obsync 看到的来源是 compose 网络的网关 `172.31.253.1`，因此要把它加入 `allowed_cidrs`；否则连接会被直接关闭，浏览器只显示无法连接。8081 只绑定宿主机的 127.0.0.1，加入网关地址不会让外部可达（8081 发布到所有网卡时不再成立，见 §3.2）。直接在宿主机上运行 obsync（不经 Docker）时只需要 `127.0.0.1/32`。
 
 **云主机，管理入口公开**
 
@@ -275,6 +275,61 @@ format            = "json"
 - `public` 模式下 `admin.trusted_proxies` 为空。
 - 仍然提供了初始管理员配置，但管理员已存在。
 
+### 3.2 管理入口：`access`、`trusted_proxies`、`allowed_cidrs`、`public_url`
+
+这四项共同决定谁能打开管理控制台、能否登录。设计见 [05 §2](05-admin-plane.md) 与 [03 §5.5](03-security.md)。
+
+**obsync 如何判断一个请求**
+
+每个到达 8081 的请求依次经过三步：
+
+1. **确定客户端地址**。TCP 对端在 `admin.trusted_proxies` 中时，才读取 `X-Forwarded-For`：从右往左跳过可信代理，第一个不可信的地址就是客户端；对端不是可信代理时，对端地址就是客户端，它发送的 `X-Forwarded-For` 一律忽略。
+2. **入口守卫**。`private` 时客户端地址必须在 `admin.allowed_cidrs` 中，否则直接关闭连接，不返回任何内容（浏览器只显示无法连接）；`public` 时不检查来源，但请求必须来自可信代理并带 `X-Forwarded-Proto: https`，否则返回 `421`。
+3. **是否 HTTPS**。对端是可信代理且 `X-Forwarded-Proto` 为 `https` 时视为 HTTPS：发送 HSTS，会话 Cookie 使用 `__Host-` 前缀与 `Secure`。
+
+之后，登录与所有修改操作还会检查浏览器发送的 `Origin`（防 CSRF）：必须等于“管理入口的源”，见下面的 `public_url`。
+
+**如何确定各项的值**
+
+按请求经过的路径，从外往里确定：
+
+1. **`access`**：只有自己的设备或指定网络访问时用 `private`；管理入口要对任意网络开放、只靠管理员密码保护时用 `public`。经 VPN 或组网工具访问的部署仍属于 `private`。
+2. **`trusted_proxies`**：列出**转发方**，即浏览器与 obsync 之间的反向代理、隧道或入口网关的地址。只列转发方，不要列客户端：列在这里的地址可以在 `X-Forwarded-For` 中声明任意客户端地址。浏览器直接连接 obsync 时留空。
+3. **`allowed_cidrs`**（`private` 时必填）：列出**经第 1 步解析后**的客户端地址，即浏览器所在的设备或网络，而不是代理的地址。不接受 `0.0.0.0/0` 与 `::/0`，需要对任意地址开放时改用 `public`。
+4. **`public_url`**：见下文。
+
+不确定请求经过了哪些转发时，先观察再填写：临时打开入口守卫的调试日志，访问一次，再看被拒绝的连接来自哪里。
+
+```sh
+# config.toml 中临时设置 [log] level = "obsync::plane::admin=debug,info"，然后：
+docker compose -f deploy/compose.yaml restart obsync
+docker compose -f deploy/compose.yaml logs obsync | grep "refused by the entry guard"
+```
+
+日志中的 `peer=` 是 TCP 对端。如果它是代理的地址，把它加入 `trusted_proxies`，再看代理转发的 `X-Forwarded-For`（多数代理可以记录请求头），把其中最左边的客户端地址或其所在网段加入 `allowed_cidrs`。例如某个入口网关转发的请求头为
+
+```
+X-Forwarded-For: 2001:db8:42::7, 10.88.0.1, 10.88.0.2
+X-Forwarded-Proto: https
+```
+
+右边两项是网关内部的两跳，最左边是浏览器所在的设备，相应的配置为 `trusted_proxies = ["10.88.0.0/24"]`、`allowed_cidrs = ["2001:db8:42::/48"]`。配置正确后恢复日志级别。
+
+**经 Docker 发布端口时的来源地址**
+
+- 从宿主机本机（含 SSH 隧道）连接发布的端口时，obsync 看到的来源是 compose 网络的网关 `172.31.253.1`，不是 `127.0.0.1`。所以参考配置的 `allowed_cidrs` 包含网关地址；其中的 `127.0.0.1/32` 只在不经 Docker、直接在宿主机上运行 obsync 时起作用。
+- 把 8081 发布到所有网卡（例如为了让其他机器上的代理访问，见 §6.1）时要注意：容器网络未启用 IPv6，经宿主机 IPv6 地址到达的连接由 Docker 的用户态代理转入，来源同样显示为网关地址。此时 `allowed_cidrs` 或 `trusted_proxies` 中的 `172.31.253.1/32` 会放行这些连接。转发方的连接不经网关时（`peer=` 是代理自己的地址），从两个列表中删除网关地址；必须保留时，用宿主机防火墙阻止外部直接访问 8081。
+
+**`public_url`：管理入口的源**
+
+`Origin` 检查以“管理入口的源”为准：配置了 `admin.public_url` 时取它的源（协议、主机、端口），否则取浏览器实际使用的协议（第 3 步）加 `Host` 头。
+
+- 填**浏览器地址栏中管理控制台的地址**，例如 `https://admin.example.com`。与浏览器实际地址不一致时（例如填了 `http://localhost:8081`，却经 `https://admin.example.com` 访问），登录页能打开，但登录与所有修改操作返回 `403 origin_mismatch`。
+- `public` 时必填且必须是 `https://`。
+- `private` 时可以不填，此时按请求推算；适合同一个入口有多个访问地址的情况，例如既经代理域名访问，又经 SSH 隧道以 `http://127.0.0.1:8081` 访问。经代理访问时，代理需要保留原始 `Host` 头，并在 HTTPS 时发送 `X-Forwarded-Proto: https`。
+
+修改 `config.toml` 后执行 `docker compose -f deploy/compose.yaml restart obsync` 生效（§6.1）。
+
 ## 4. 命令行
 
 | 命令 | 说明 |
@@ -324,6 +379,58 @@ format            = "json"
 - 控制存储只做前向迁移。`serve` 或 `migrate` 发现待执行的迁移时，先用 `VACUUM INTO` 在控制存储所在目录的 `backups/` 下生成快照（`obsync.db.pre-<版本>.<毫秒时间戳>`），再执行迁移；任何一步失败都拒绝启动。全新安装不生成快照。
 - 控制存储的结构版本高于当前程序所支持的版本时（即降级），拒绝启动。
 - 发布说明中列出经过测试的 CouchDB 与 LiveSync 版本。
+
+### 6.1 更新参考 compose 部署
+
+拉取新代码、修改 compose 文件或镜像之后，**整体重建**整个 compose 项目，不要只重建 obsync：
+
+```sh
+git pull
+docker compose -f deploy/compose.yaml down            # 不要加 -v
+docker compose -f deploy/compose.yaml up -d --build
+docker compose -f deploy/compose.yaml logs -f obsync  # 出现 obsync started 后按 Ctrl+C
+```
+
+确认两个入口都在监听（在部署机器上执行；返回任意 HTTP 状态码即可，`000` 表示没有在监听）：
+
+```sh
+curl -s -o /dev/null -w 'sync  %{http_code}\n' http://127.0.0.1:8080/
+curl -s -o /dev/null -w 'admin %{http_code}\n' http://127.0.0.1:8081/
+```
+
+**为什么要 `down` 再 `up`**：项目已在运行时，`up -d --build` 只重建发生变化的服务，通常只有 obsync，`backend` 网络与 CouchDB 容器保持原样。实际部署中出现过这样的情况：运行了数小时的网络与 CouchDB 保持不动，只有 obsync 被重建，新容器无法经 Docker 内置 DNS 解析 `couchdb`，日志反复出现
+
+```
+Error: CouchDB did not become ready
+Caused by:
+    CouchDB is unreachable: GET /: client error (Connect): dns error: failed to lookup address information: Temporary failure in name resolution
+```
+
+obsync 在连上 CouchDB 并完成第一次调和之后才绑定监听（[02 §4.5](02-architecture.md)），连不上时等待 120 秒后退出、由 Docker 重启，于是同步与管理入口同时不可用，看起来像网络不通。两个容器此时都在同一个网络中，`down` 后再 `up` 即恢复；确切原因没有查明。整体重建的停机时间与只重建 obsync 相当，所以统一采用这种方式。若整体重建后仍出现上述错误，问题在宿主机的 Docker 网络（例如防火墙规则影响了容器 DNS），可以借用 busybox 在 obsync 的网络命名空间中排查（obsync 镜像没有 shell）：
+
+```sh
+docker run --rm --network container:obsync-obsync-1 busybox nslookup couchdb 127.0.0.11
+```
+
+**`down` 保留哪些东西**：`down` 删除容器与 `backend` 网络，不删除命名卷。用户、仓库、设备、管理员、主密钥（`obsync-data`），CouchDB 管理员密码（`obsync-secrets`）与笔记数据（`couchdb-data`）全部保留，设备不需要重新配置。**会删除数据的操作**：`down -v`、`docker volume prune`、`docker system prune --volumes`、`docker volume rm`。
+
+**只改了 `config.toml`**：配置文件以只读方式挂载，`docker compose -f deploy/compose.yaml restart obsync` 即可让新配置生效。`restart` 不读取 compose 文件，端口、环境变量、镜像的改动必须用上面的步骤。
+
+**本地修改 compose**：不要直接编辑 `deploy/compose.yaml`（之后 `git pull` 会冲突），在同一目录新建 `compose.override.yaml`，只写与参考文件不同的部分。例如让其他机器上的可信代理访问管理面：
+
+```yaml
+# deploy/compose.override.yaml
+services:
+  obsync:
+    ports: !override
+      - "8080:8080"
+      - "8081:8081"   # 不再限于本机回环地址；入口仍由 admin.access 与 allowed_cidrs 控制
+```
+
+- `!override` 表示替换而不是合并列表。省略它会同时发布 `127.0.0.1:8081` 与 `8081`，启动时端口冲突。需要 Docker Compose 2.24.4 及以上。
+- 在 `deploy/` 目录中执行不带 `-f` 的 `docker compose` 时，override 文件会自动合并；一旦用 `-f` 指定文件，就必须把它也列出：`docker compose -f deploy/compose.yaml -f deploy/compose.override.yaml ...`。用 `docker compose ... config` 查看合并结果。
+- 不要把整个 `compose.yaml` 复制成 override 文件：复制件中的旧内容会在以后覆盖参考文件的更新。
+- 与 `deploy/config.toml` 一样，`deploy/compose.override.yaml` 属于单个部署，已在 `.gitignore` 中排除。
 
 ## 7. 备份与恢复
 

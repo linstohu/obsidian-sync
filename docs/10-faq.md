@@ -58,6 +58,10 @@ Erlang 发现系统单调时钟倒退时会立即中止，这项检查无法关�
 
 未设置 `OBSYNC_ADMIN_PASSWORD` 时，obsync 首次启动生成密码，在 `dc logs obsync` 的 `initial administrator created` 一段中显示**一次**，首次登录必须修改。它只用于管理控制台，与设备同步无关。
 
+### 1.5 更新后同步与管理入口都打不开，日志显示 `dns error`
+
+obsync 日志反复出现 `CouchDB did not become ready` 与 `dns error: failed to lookup address information`：重建后的 obsync 容器解析不了 `couchdb`。执行 `dc down`（不要加 `-v`）再 `dc up -d`，数据全部保留。以后更新时一律整体重建，见 [08 §6.1](08-deployment-operations.md)。
+
 ---
 
 ## 2. 用户、仓库与设备
