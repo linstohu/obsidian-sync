@@ -220,6 +220,8 @@ export const en = {
     lockout_cleared: "Lockout lifted",
     lockout_set: "Address locked out",
     system_audit_purged: "Old audit entries removed",
+    system_config_warning: "Configuration warning at startup",
+    system_started: "obsync started",
     system_restored: "Restored from a backup",
     sync_forbidden: "Sync request refused",
     user_created: "User {{subject}} created",

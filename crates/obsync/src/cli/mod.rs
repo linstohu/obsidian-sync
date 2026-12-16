@@ -19,9 +19,9 @@ use crate::{
     observe::{self, metrics::Metrics},
     plane, reconcile,
     service::{
-        admin_auth::AdminAuth, audit_retention::AuditRetention, device_auth::DeviceAuthenticator,
-        sync_activity::SyncActivity, sync_auth_budget::SyncAuthGuard, sync_breaker::SyncBreaker,
-        sync_limits::DeviceLimits,
+        Actor, admin_auth::AdminAuth, audit_retention::AuditRetention,
+        device_auth::DeviceAuthenticator, sync_activity::SyncActivity,
+        sync_auth_budget::SyncAuthGuard, sync_breaker::SyncBreaker, sync_limits::DeviceLimits,
     },
     store::{MasterKeyCheck, MigrationReport, Store},
 };
@@ -151,15 +151,38 @@ pub async fn run() -> anyhow::Result<()> {
     }
 }
 
-/// Loads and validates the configuration, then installs logging.
-fn prepare(args: &ConfigArgs) -> anyhow::Result<Config> {
+/// Loads and validates the configuration, then installs logging. Returns
+/// the configuration warnings, which have been logged.
+fn prepare(args: &ConfigArgs) -> anyhow::Result<(Config, Vec<String>)> {
     let config = Config::load(&args.config)?;
     let warnings = config.validate()?;
     observe::logging::init(&config.log)?;
     for warning in &warnings {
         tracing::warn!(target: "obsync::config", "{warning}");
     }
-    Ok(config)
+    Ok((config, warnings))
+}
+
+/// Records `system.started` and one `system.config_warning` per startup
+/// warning (docs/07 §4). Failing to record does not stop the server.
+async fn record_start(store: &Store, config: &Config, installation_id: &str, warnings: &[String]) {
+    let started = Actor::System
+        .audit("system.started")
+        .detail(serde_json::json!({
+            "version": env!("CARGO_PKG_VERSION"),
+            "access": config.admin.access.to_string(),
+            "installation_id": installation_id,
+        }));
+    let records = std::iter::once(started).chain(warnings.iter().map(|message| {
+        Actor::System
+            .audit("system.config_warning")
+            .detail(serde_json::json!({ "message": message }))
+    }));
+    for record in records {
+        if let Err(error) = store.append_audit(&record).await {
+            tracing::error!(%error, action = record.action, "failed to record audit event");
+        }
+    }
 }
 
 /// Opens and migrates the control store, logging what happened.
@@ -187,14 +210,14 @@ fn log_migrations(report: &MigrationReport) {
 }
 
 async fn migrate(args: ConfigArgs) -> anyhow::Result<()> {
-    let config = prepare(&args)?;
+    let (config, _) = prepare(&args)?;
     let store = open_store(&config).await?;
     store.close().await;
     Ok(())
 }
 
 async fn serve(args: ConfigArgs) -> anyhow::Result<()> {
-    let config = prepare(&args)?;
+    let (config, mut warnings) = prepare(&args)?;
 
     let initial_admin = initial_admin_from_env()?;
 
@@ -225,10 +248,12 @@ async fn serve(args: ConfigArgs) -> anyhow::Result<()> {
     match bootstrap::ensure_admin(&store, &PasswordHasher::production(), &initial_admin).await? {
         AdminBootstrap::AlreadyPresent { password_ignored } => {
             if password_ignored {
-                tracing::warn!(
+                let warning = format!(
                     "{ENV_ADMIN_PASSWORD} / {ENV_ADMIN_PASSWORD_FILE} is ignored because an \
                      administrator already exists; remove it from the environment"
                 );
+                tracing::warn!("{warning}");
+                warnings.push(warning);
             }
         }
         AdminBootstrap::Created {
@@ -333,6 +358,7 @@ async fn serve(args: ConfigArgs) -> anyhow::Result<()> {
         installation_id,
         "obsync started",
     );
+    record_start(&store, &config, &installation_id, &warnings).await;
 
     let served = bound
         .serve(&config, sync_state, Arc::clone(&admin_state), async move {
@@ -498,6 +524,39 @@ mod tests {
             "{other}"
         );
         assert!(!other.contains("hint:"), "{other}");
+    }
+
+    #[tokio::test]
+    async fn start_records_started_and_each_warning() {
+        use figment::providers::Format as _;
+        let dir = tempfile::tempdir().unwrap();
+        let store = Store::open(&dir.path().join("obsync.db")).await.unwrap().0;
+        let config = Config::extract(figment::Figment::from(figment::providers::Toml::string(
+            "[sync]\npublic_url = \"http://sync.example.com\"\n\
+                 [admin]\naccess = \"private\"\nallowed_cidrs = [\"127.0.0.1/32\"]\n",
+        )))
+        .unwrap();
+        let warnings = config.validate().unwrap();
+        assert!(!warnings.is_empty(), "an http public_url warns");
+        record_start(&store, &config, "install-1", &warnings).await;
+
+        let rows: Vec<(String, String)> = sqlx::query_as(
+            "SELECT action, detail FROM audit_events WHERE actor_kind = 'system' ORDER BY ts, rowid",
+        )
+        .fetch_all(store.pool())
+        .await
+        .unwrap();
+        assert_eq!(rows.len(), 1 + warnings.len(), "{rows:?}");
+        assert_eq!(rows[0].0, "system.started");
+        let started: serde_json::Value = serde_json::from_str(&rows[0].1).unwrap();
+        assert_eq!(started["version"], env!("CARGO_PKG_VERSION"));
+        assert_eq!(started["access"], "private");
+        assert_eq!(started["installation_id"], "install-1");
+        for ((action, detail), warning) in rows[1..].iter().zip(&warnings) {
+            assert_eq!(action, "system.config_warning");
+            let detail: serde_json::Value = serde_json::from_str(detail).unwrap();
+            assert_eq!(detail["message"], warning.as_str());
+        }
     }
 
     #[test]

@@ -25,6 +25,9 @@ describe("describe", () => {
     expect(auditSentence(row("system.audit_purged", { deleted: 3, before: 0 }))).toBe(
       "Old audit entries removed",
     );
+    expect(auditSentence(row("system.started", { version: "0.1.0", access: "private" }))).toBe(
+      "obsync started",
+    );
   });
 
   it("falls back for unknown actions and kinds", () => {

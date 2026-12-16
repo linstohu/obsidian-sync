@@ -217,6 +217,8 @@ export const zhCN: Resources = {
     lockout_cleared: "解除了锁定",
     lockout_set: "锁定了地址",
     system_audit_purged: "清理了过期的审计记录",
+    system_config_warning: "启动时的配置告警",
+    system_started: "obsync 启动",
     system_restored: "从备份恢复",
     sync_forbidden: "拒绝了同步请求",
     user_created: "创建了用户 {{subject}}",
