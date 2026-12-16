@@ -7,6 +7,7 @@
 
 mod auth;
 mod browser;
+mod console;
 pub mod error;
 pub mod events;
 mod extract;
@@ -170,7 +171,7 @@ pub fn router(state: Arc<AdminState>) -> Router {
         .route("/readyz", get(readyz))
         .route("/api/auth/login", post(auth::login))
         .merge(authenticated)
-        .fallback(not_found)
+        .fallback(console::fallback)
         .with_state(Arc::clone(&state))
         .layer(middleware::from_fn_with_state(
             state.origins.clone(),
@@ -223,8 +224,4 @@ async fn readyz(
         })),
     )
         .into_response())
-}
-
-async fn not_found() -> ApiError {
-    ApiError::not_found()
 }

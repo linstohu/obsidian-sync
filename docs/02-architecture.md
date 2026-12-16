@@ -356,7 +356,7 @@ docs/
 | 表单 | react-hook-form + zod |
 | 国际化 | 翻译资源按语言分文件（至少 `zh-CN`、`en`），缺失的键在测试中报错 |
 | API 客户端 | openapi-typescript + openapi-fetch（类型由 OpenAPI 生成） |
-| 工具链 | pnpm、Biome、Vitest、Playwright |
+| 工具链 | pnpm、Biome、Vitest、Playwright；TypeScript 6（openapi-typescript 依赖 TypeScript 5/6 的编译器 API，TypeScript 7 不再提供） |
 
 框架的选择标准只有一个：在这个生态里最容易做出高质量的交互（命令面板、数据表格、对话框、Toast、可访问性）。
 

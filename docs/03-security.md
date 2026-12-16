@@ -135,7 +135,7 @@ Content-Type: application/json
 ### 5.5 浏览器防护
 
 - CSRF：`SameSite=Strict`；除 GET、HEAD、OPTIONS 外的所有请求都必须带 `Origin`，且等于管理入口的源（定义见 [05 §2](05-admin-plane.md)），否则返回 `403 origin_mismatch`；带 body 的 API 请求只接受 `application/json`，否则返回 `415 unsupported_media_type`。
-- 响应头：严格 CSP（`default-src 'self'`，不允许内联脚本）、`frame-ancestors 'none'`、`X-Content-Type-Options: nosniff`、`Referrer-Policy: no-referrer`；HTTPS 下发送 HSTS。
+- 响应头：严格 CSP（`default-src 'self'`，不允许内联脚本；`style-src` 额外允许 `'unsafe-inline'`，因为控制台使用的组件库在运行时插入 `<style>` 元素。内联样式无法执行代码，也读不到会话，脚本仍只允许来自 obsync 自身）、`frame-ancestors 'none'`、`X-Content-Type-Options: nosniff`、`Referrer-Policy: no-referrer`；HTTPS 下发送 HSTS。
 
 ## 6. 授权与请求范围
 

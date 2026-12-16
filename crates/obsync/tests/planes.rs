@@ -881,3 +881,28 @@ async fn shutdown_closes_open_event_streams() {
     server.shutdown().await;
     drop(events);
 }
+
+#[tokio::test]
+async fn admin_serves_the_console_outside_the_api() {
+    let server = start().await;
+    // Console routes need no session; whether the console was built only
+    // changes the body (index page or a "not built" notice).
+    let page = request(server.admin, &get("/vaults/abc")).await;
+    let lower = page.to_ascii_lowercase();
+    assert!(
+        page.starts_with("HTTP/1.1 200") || page.contains("was not built"),
+        "{page}"
+    );
+    assert!(
+        lower.contains(
+            "content-security-policy: default-src 'self'; style-src 'self' 'unsafe-inline'"
+        ),
+        "{page}"
+    );
+    assert!(!lower.contains("cache-control: no-store"), "{page}");
+
+    let api = request(server.admin, &get("/api/nothing-here")).await;
+    assert!(api.starts_with("HTTP/1.1 404"), "{api}");
+    assert!(api.contains(r#""code":"not_found""#), "{api}");
+    server.shutdown().await;
+}

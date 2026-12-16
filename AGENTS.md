@@ -54,6 +54,11 @@ OBSYNC_TEST_COUCHDB_URL=http://admin:devpass@127.0.0.1:15984 tests/e2e/run.sh
 cargo fmt --all --check                       # 格式检查
 cargo clippy --all-targets -- -D warnings     # 静态检查（必须零警告）
 cargo run -p obsync -- serve --config deploy/config.example.toml   # 本地运行
+# 控制台（在 web/ 下，需要 pnpm）：
+pnpm install && pnpm build    # 构建到 web/dist，之后重新构建 obsync 即可内嵌
+pnpm dev                      # 开发服务器，/api 代理到 OBSYNC_ADMIN_URL（默认 http://127.0.0.1:8081）
+pnpm check                    # API 类型是否最新、tsc、Biome、Vitest
+cargo run -p obsync -- openapi > web/openapi.json && (cd web && pnpm gen:api)   # 管理 API 变更后
 ```
 
 示例配置见 `deploy/config.example.toml`；任何配置项都可以用 `OBSYNC__<SECTION>__<KEY>` 环境变量覆盖。

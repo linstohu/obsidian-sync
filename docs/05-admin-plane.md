@@ -36,6 +36,7 @@
 - 写操作返回完整的最新对象；涉及调和的写操作返回 `202` 与过程状态。
 - 需要重新验证的操作在验证过期时返回 `403 {"error":{"code":"reauth_required"}}`，前端弹出密码框后重试。
 - OpenAPI 规范由网关从代码生成（utoipa，处理函数上的注解），前端类型由规范生成。规范提交在 `web/openapi.json`，用 `obsync openapi > web/openapi.json` 重新生成；测试会检查提交的规范与代码一致，并检查每个 `/api` 路由都有文档。
+- 控制台静态资源由 rust-embed 在编译时嵌入（`web/dist`）。`/api` 之外的 GET 请求返回控制台：`assets/` 下带哈希的文件缓存一年，其余文件与回落的 `index.html` 每次重新验证（ETag）；像文件名的路径不存在时返回 404，其余路径回落到 `index.html`，以支持前端路由。编译时没有 `web/dist` 也能构建，页面会提示控制台未构建，API 不受影响。`/api` 下的未知路径仍返回 JSON 的 `404 not_found`。
 
 ## 4. API 清单
 

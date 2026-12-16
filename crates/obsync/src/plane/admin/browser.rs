@@ -16,8 +16,11 @@ use url::Url;
 
 use super::{error::ApiError, guard::Client};
 
-const CSP: &str = "default-src 'self'; base-uri 'none'; form-action 'self'; \
-                   frame-ancestors 'none'; object-src 'none'";
+/// Scripts only from obsync itself. Inline styles are allowed because the
+/// console's component library inserts `<style>` elements at run time;
+/// see `docs/03-security.md`.
+const CSP: &str = "default-src 'self'; style-src 'self' 'unsafe-inline'; base-uri 'none'; \
+                   form-action 'self'; frame-ancestors 'none'; object-src 'none'";
 const HSTS: &str = "max-age=31536000";
 
 /// The admin console's origin: `admin.public_url` if configured, else the

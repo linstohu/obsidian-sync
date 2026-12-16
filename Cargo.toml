@@ -40,6 +40,7 @@ tower = { version = "0.5.3", features = ["util"] }
 tracing = "0.1.44"
 tracing-subscriber = { version = "0.3.23", features = ["env-filter", "json", "fmt"] }
 url = { version = "2", features = ["serde"] }
+rust-embed = { version = "8.14.0", features = ["mime-guess"] }
 utoipa = "6.0.0"
 uuid = { version = "1.29.3", features = ["v7"] }
 zeroize = "1.9.2"

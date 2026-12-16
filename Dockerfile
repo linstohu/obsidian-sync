@@ -1,5 +1,15 @@
 # syntax=docker/dockerfile:1
 
+# Console stage ----------------------------------------------------------------
+FROM node:26-bookworm-slim AS web
+WORKDIR /web
+RUN npm install --global pnpm@12.29.0
+COPY web/package.json web/pnpm-lock.yaml web/pnpm-workspace.yaml ./
+RUN --mount=type=cache,target=/root/.local/share/pnpm/store \
+    pnpm install --frozen-lockfile
+COPY web/ ./
+RUN pnpm build
+
 # Build stage ------------------------------------------------------------------
 FROM rust:1.99-bookworm AS build
 WORKDIR /src
@@ -7,6 +17,8 @@ WORKDIR /src
 ARG CARGO_BUILD_JOBS=default
 ENV CARGO_BUILD_JOBS=${CARGO_BUILD_JOBS}
 COPY . .
+# Embedded into the binary by rust-embed.
+COPY --from=web /web/dist web/dist
 RUN --mount=type=cache,target=/usr/local/cargo/registry \
     --mount=type=cache,target=/src/target \
     cargo build --release --locked -p obsync \
