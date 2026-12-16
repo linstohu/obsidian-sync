@@ -24,6 +24,8 @@ function config(work: string, couch: URL): string {
 [sync]
 listen = "127.0.0.1:18082"
 public_url = "${SYNC_URL}"
+# security.spec.ts sends X-Forwarded-For to act from several addresses.
+trusted_proxies = ["127.0.0.1/32"]
 [admin]
 listen = "127.0.0.1:18083"
 access = "private"
