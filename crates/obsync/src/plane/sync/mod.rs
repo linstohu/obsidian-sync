@@ -10,7 +10,11 @@ mod respond;
 
 pub use respond::{REALM, unauthorized};
 
-use std::{net::SocketAddr, sync::Arc, time::Duration};
+use std::{
+    net::{IpAddr, SocketAddr},
+    sync::Arc,
+    time::Duration,
+};
 
 use axum::{
     Router,
@@ -38,6 +42,7 @@ use crate::{
     service::{
         device_auth::{AuthFailure, AuthenticatedDevice, DeviceAuthenticator},
         sync_activity::SyncActivity,
+        sync_auth_budget::SyncAuthGuard,
     },
     store::{NewAlert, Severity, Store},
 };
@@ -56,6 +61,8 @@ pub struct SyncState {
     pub auth: DeviceAuthenticator,
     pub upstream: Upstream,
     pub activity: Arc<SyncActivity>,
+    /// Authentication failure budget, shared with the admin plane.
+    pub auth_guard: Arc<SyncAuthGuard>,
     pub reconcile: Option<reconcile::Handle>,
     pub trusted_proxies: Vec<IpNet>,
     pub max_request_body: u64,
@@ -100,10 +107,21 @@ async fn handle(
     let span = tracing::Span::current();
 
     // Authentication and authorisation: one indistinguishable 401.
-    let (login, token) = match basic_credentials(request.headers()) {
+    // A locked-out caller gets the same 401 without its credentials being
+    // checked (docs/04 §6).
+    let credentials = basic_credentials(request.headers());
+    let presented = credentials.as_ref().ok().map(|(login, _)| login.as_str());
+    if state.auth_guard.locked(presented, ip) {
+        state
+            .activity
+            .auth_failed(presented, ip, AuthFailure::LockedOut);
+        return respond::unauthorized();
+    }
+    let (login, token) = match credentials {
         Ok(credentials) => credentials,
         Err(failure) => {
             state.activity.auth_failed(None, ip, failure);
+            count_failure(&state, None, ip, failure).await;
             return respond::unauthorized();
         }
     };
@@ -116,6 +134,7 @@ async fn handle(
                 "device authentication failed"
             );
             state.activity.auth_failed(Some(&login), ip, failure);
+            count_failure(&state, Some(&login), ip, failure).await;
             return respond::unauthorized();
         }
         Err(error) => {
@@ -124,6 +143,7 @@ async fn handle(
         }
     };
     drop(token);
+    state.auth_guard.succeeded(&login, ip);
     span.record("device_id", device.device_id.as_str());
     let user_agent = request
         .headers()
@@ -184,6 +204,12 @@ async fn handle(
         request,
     )
     .await
+}
+
+async fn count_failure(state: &SyncState, login: Option<&str>, ip: IpAddr, failure: AuthFailure) {
+    if let Err(error) = state.auth_guard.failed(login, ip, failure).await {
+        tracing::error!(%error, "failed to record an authentication failure");
+    }
 }
 
 /// Extracts `login:token` from `Authorization: Basic ...`.

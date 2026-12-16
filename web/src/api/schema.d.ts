@@ -1543,7 +1543,7 @@ export interface operations {
             query?: never;
             header?: never;
             path: {
-                /** @description Lockout key, e.g. `admin_login:<ip>` */
+                /** @description Lockout key: `admin_login:<ip>`, `sync_ip:<ip>` or `sync_login:<login>@<ip>` */
                 key: string;
             };
             cookie?: never;

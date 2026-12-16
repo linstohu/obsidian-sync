@@ -150,6 +150,10 @@ LiveSync 的"用本机覆盖服务器"（`Overwrite Server Data with This Device
 - login 不存在时只计入 IP 维度，避免攻击者用随意编造的 login 影响真实设备。
 - 不按 login 单独锁定，避免知道 login 的人把真实设备锁在外面。
 - 控制台可查看并解除锁定。
+- 计入失败的只有证明调用方没有有效凭据的情况：凭据格式错误、login 不存在（只计 IP）、token 错误。没有 `Authorization` 头不计入（不构成尝试）；凭据正确但设备、用户被停用或仓库未就绪也不计入（不是攻击）。
+- 已被锁定的请求在检查凭据之前直接返回同样的 `401`，凭据不被校验；审计中原因记为 `locked_out`。
+- "token 可能泄露"告警按设备去重；轮换该设备的 token 后自动解决，轮换之前的失败不再计入。
+- 锁定键：`sync_ip:<IP>`、`sync_login:<login>@<IP>`。规则可用配置项 `sync.auth_budget` 调整。
 
 ## 7. 单设备限流与并发
 

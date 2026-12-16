@@ -267,11 +267,11 @@ pub async fn revoke_session(
 #[utoipa::path(get, path = "/api/security/lockouts", tag = "security",
     responses((status = 200, body = Vec<LockoutView>), (status = "default", description = "Error", body = ErrorBody)))]
 pub async fn lockouts(State(state): State<Arc<AdminState>>) -> Json<Vec<LockoutView>> {
-    Json(state.auth.lockouts())
+    Json(state.lockouts())
 }
 
 #[utoipa::path(delete, path = "/api/security/lockouts/{key}", tag = "security",
-    params(("key" = String, Path, description = "Lockout key, e.g. `admin_login:<ip>`")),
+    params(("key" = String, Path, description = "Lockout key: `admin_login:<ip>`, `sync_ip:<ip>` or `sync_login:<login>@<ip>`")),
     responses((status = 204, description = "Lifted"), (status = "default", description = "Error", body = ErrorBody)))]
 pub async fn clear_lockout(
     State(state): State<Arc<AdminState>>,
@@ -279,10 +279,9 @@ pub async fn clear_lockout(
     Extension(session): Extension<Session>,
     Path(key): Path<String>,
 ) -> Result<StatusCode, ApiError> {
-    if state
-        .auth
-        .clear_lockout(&key, context.actor(&session.admin_id))
-        .await?
+    let actor = context.actor(&session.admin_id);
+    if state.auth.clear_lockout(&key, actor).await?
+        || state.runtime.sync_auth.clear_lockout(&key, actor).await?
     {
         Ok(StatusCode::NO_CONTENT)
     } else {

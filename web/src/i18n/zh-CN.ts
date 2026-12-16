@@ -136,6 +136,9 @@ export const zhCN: Resources = {
     critical: "严重",
   },
   alertKinds: {
+    token_suspected_leak: "设备令牌可能已泄露",
+    breaker_open: "CouchDB 持续出错，同步已暂停",
+    insecure_sync_url: "同步服务地址不是 HTTPS",
     reconcile_failed: "仓库创建或维护失败",
     couchdb_unavailable: "CouchDB 不可用",
     upstream_auth_rejected: "CouchDB 拒绝了仓库的存储账号",

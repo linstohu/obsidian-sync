@@ -99,6 +99,19 @@ impl Store {
         .await?)
     }
 
+    /// `(device id, token_rotated_at)` for a login.
+    pub async fn device_token_issued(
+        &self,
+        login: &str,
+    ) -> Result<Option<(String, i64)>, StoreError> {
+        Ok(
+            sqlx::query_as("SELECT id, token_rotated_at FROM devices WHERE login = ?")
+                .bind(login)
+                .fetch_optional(self.pool())
+                .await?,
+        )
+    }
+
     pub async fn login_exists(&self, login: &str) -> Result<bool, StoreError> {
         Ok(
             sqlx::query_scalar::<_, i64>("SELECT COUNT(*) FROM devices WHERE login = ?")

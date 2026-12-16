@@ -182,6 +182,11 @@ async fn free_login(store: &Store, base: &str) -> Result<String, ServiceError> {
 }
 
 /// Issues a new token for the device; the old one stops working at once.
+/// Deduplication key of a device's "token may have leaked" alert.
+pub fn leak_alert_key(device_id: &str) -> String {
+    format!("token_suspected_leak:{device_id}")
+}
+
 pub async fn rotate_token(
     store: &Store,
     actor: Actor<'_>,
@@ -225,6 +230,8 @@ async fn rotate(
                 .target("device", &device.id),
         )
         .await?;
+    // The suspected token no longer works.
+    store.resolve_alert(&leak_alert_key(&device.id)).await?;
 
     Ok(IssuedDevice {
         device_id: device.id,

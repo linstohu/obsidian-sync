@@ -6,6 +6,7 @@
     reason = "test helpers fail loudly by design"
 )]
 
+use base64::{Engine as _, engine::general_purpose::STANDARD};
 use std::{net::SocketAddr, sync::Arc, time::Duration};
 
 use figment::{
@@ -24,7 +25,7 @@ use obsync::{
     },
     service::{
         Actor, admin_auth::AdminAuth, admins, device_auth::DeviceAuthenticator,
-        sync_activity::SyncActivity,
+        sync_activity::SyncActivity, sync_auth_budget::SyncAuthGuard,
     },
     store::Store,
 };
@@ -111,12 +112,14 @@ async fn start_with(admin: &str) -> Running {
     let admin = bound.admin_addr().unwrap();
     let dir = tempfile::tempdir().unwrap();
     let store = Store::open(&dir.path().join("obsync.db")).await.unwrap().0;
+    let sync_auth = Arc::new(SyncAuthGuard::new(store.clone(), &config.sync.auth_budget));
     let state = Arc::new(SyncState {
         store: store.clone(),
         auth: DeviceAuthenticator::new(store.clone(), Arc::new(MasterKey::generate().0)).unwrap(),
         // Nothing is forwarded in these tests.
         upstream: Upstream::new(&config.couchdb.url),
         activity: SyncActivity::new(store.clone()),
+        auth_guard: Arc::clone(&sync_auth),
         reconcile: None,
         trusted_proxies: Vec::new(),
         max_request_body: config.sync.max_request_body.as_u64(),
@@ -139,6 +142,7 @@ async fn start_with(admin: &str) -> Running {
             couch: None,
             master_key: Arc::new(MasterKey::generate().0),
             reconcile: None,
+            sync_auth,
         },
     ));
     let (watcher, watcher_stopped) = tokio::sync::watch::channel(false);
@@ -911,5 +915,58 @@ async fn admin_serves_the_console_outside_the_api() {
     let api = request(server.admin, &get("/api/nothing-here")).await;
     assert!(api.starts_with("HTTP/1.1 404"), "{api}");
     assert!(api.contains(r#""code":"not_found""#), "{api}");
+    server.shutdown().await;
+}
+
+#[tokio::test]
+async fn wrong_device_tokens_lock_out_until_an_administrator_lifts_it() {
+    let server = start().await;
+    let addr = server.admin;
+    let cookie = login_ops(addr).await;
+    let call = |method: &'static str, path: String, body: Option<String>| {
+        let cookie = cookie.clone();
+        async move { admin_call(addr, method, &path, Some(&cookie), body.as_deref()).await }
+    };
+    let user = call(
+        "POST",
+        "/api/users".into(),
+        Some(r#"{"name":"alice"}"#.into()),
+    )
+    .await;
+    let user_id = json_field(&user, "id");
+    let vault = call(
+        "POST",
+        "/api/vaults".into(),
+        Some(format!(r#"{{"user_id":"{user_id}","name":"Notes"}}"#)),
+    )
+    .await;
+    let vault_id = json_field(&vault, "id");
+    let device = call(
+        "POST",
+        "/api/devices".into(),
+        Some(format!(r#"{{"vault_id":"{vault_id}","name":"Mac"}}"#)),
+    )
+    .await;
+    assert_eq!(status(&device), 201, "{device}");
+
+    let wrong = STANDARD.encode("alice-mac:obs_wrong");
+    for _ in 0..5 {
+        let response = request(
+            server.sync,
+            &format!("GET / HTTP/1.1\r\nHost: x\r\nAuthorization: Basic {wrong}\r\nConnection: close\r\n\r\n"),
+        )
+        .await;
+        assert!(response.starts_with("HTTP/1.1 401"), "{response}");
+    }
+
+    let key = "sync_login:alice-mac@127.0.0.1";
+    let lockouts = call("GET", "/api/security/lockouts".into(), None).await;
+    assert!(lockouts.contains(key), "{lockouts}");
+    let cleared = call("DELETE", format!("/api/security/lockouts/{key}"), None).await;
+    assert_eq!(status(&cleared), 204, "{cleared}");
+    let lockouts = call("GET", "/api/security/lockouts".into(), None).await;
+    assert!(!lockouts.contains(key), "{lockouts}");
+    let again = call("DELETE", format!("/api/security/lockouts/{key}"), None).await;
+    assert_eq!(status(&again), 404, "{again}");
     server.shutdown().await;
 }

@@ -54,6 +54,9 @@ pub enum AuthFailure {
     DeviceDisabled,
     UserDisabled,
     VaultNotReady,
+    /// The address, or this login from this address, is locked out by the
+    /// failure budget; the credentials were not checked.
+    LockedOut,
 }
 
 impl AuthFailure {
@@ -66,6 +69,7 @@ impl AuthFailure {
             Self::DeviceDisabled => "device_disabled",
             Self::UserDisabled => "user_disabled",
             Self::VaultNotReady => "vault_not_ready",
+            Self::LockedOut => "locked_out",
         }
     }
 

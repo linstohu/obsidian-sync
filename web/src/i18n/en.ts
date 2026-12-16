@@ -138,6 +138,9 @@ export const en = {
     critical: "Critical",
   },
   alertKinds: {
+    token_suspected_leak: "A device token may have leaked",
+    breaker_open: "Sync paused: CouchDB is failing",
+    insecure_sync_url: "The sync address is not HTTPS",
     reconcile_failed: "Vault setup or upkeep failed",
     couchdb_unavailable: "CouchDB unavailable",
     upstream_auth_rejected: "CouchDB rejected a vault's storage account",

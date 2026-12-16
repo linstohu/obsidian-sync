@@ -17,6 +17,7 @@ use crate::{
     observe, plane, reconcile,
     service::{
         admin_auth::AdminAuth, device_auth::DeviceAuthenticator, sync_activity::SyncActivity,
+        sync_auth_budget::SyncAuthGuard,
     },
     store::{MasterKeyCheck, MigrationReport, Store},
 };
@@ -239,11 +240,13 @@ async fn serve(args: ConfigArgs) -> anyhow::Result<()> {
     runner.full_pass().await;
 
     let activity = SyncActivity::new(store.clone());
+    let sync_auth = Arc::new(SyncAuthGuard::new(store.clone(), &config.sync.auth_budget));
     let sync_state = Arc::new(plane::sync::SyncState {
         store: store.clone(),
         auth: DeviceAuthenticator::new(store.clone(), Arc::clone(&master_key))?,
         upstream: Upstream::new(&config.couchdb.url),
         activity: Arc::clone(&activity),
+        auth_guard: Arc::clone(&sync_auth),
         reconcile: Some(reconcile_handle.clone()),
         trusted_proxies: config.sync.trusted_proxies.clone(),
         max_request_body: config.sync.max_request_body.as_u64(),
@@ -258,6 +261,7 @@ async fn serve(args: ConfigArgs) -> anyhow::Result<()> {
             couch: Some(couch_for_admin),
             master_key,
             reconcile: Some(reconcile_handle),
+            sync_auth,
         },
     ));
 

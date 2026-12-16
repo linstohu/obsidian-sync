@@ -86,7 +86,7 @@ async fn take(state: &AdminState, probe_couch: bool, previous: Option<bool>) -> 
             .into_iter()
             .map(|(id, kind, severity)| (id, (kind, severity)))
             .collect(),
-        lockouts: state.auth.lockouts().into_iter().map(|l| l.key).collect(),
+        lockouts: state.lockouts().into_iter().map(|l| l.key).collect(),
         couch_ok,
     })
 }

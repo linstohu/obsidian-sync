@@ -137,7 +137,7 @@
 | GET | `/api/security/lockouts` | 当前锁定（同步面与管理面）：`[{key, until, level}]` |
 | DELETE | `/api/security/lockouts/{key}` | 解除锁定 |
 
-锁定的 `key` 形如 `admin_login:<IP>`（管理面登录，M2）；同步面锁定在 M4 加入。锁定只保存在内存中，重启后清零（见 [03 §9](03-security.md)）。
+锁定的 `key` 形如 `admin_login:<IP>`（管理面登录）、`sync_ip:<IP>` 与 `sync_login:<login>@<IP>`（同步面，见 [04 §6](04-sync-plane.md)）。锁定只保存在内存中，重启后清零（见 [03 §9](03-security.md)）。
 | GET | `/api/alerts` | 告警列表 |
 | POST | `/api/alerts/{id}/ack` | 确认告警 |
 | GET | `/api/audit` | 审计日志，按时间、操作者、对象、动作过滤 |

@@ -43,7 +43,7 @@ use crate::{
     observe,
     plane::{Plane, net},
     reconcile,
-    service::{admin_auth::AdminAuth, events::EventBus},
+    service::{admin_auth::AdminAuth, events::EventBus, sync_auth_budget::SyncAuthGuard},
     store::Store,
 };
 
@@ -56,6 +56,8 @@ pub struct AdminRuntime {
     pub master_key: Arc<MasterKey>,
     /// Starts reconciliation after a change; `None` in tests.
     pub reconcile: Option<reconcile::Handle>,
+    /// The sync plane's authentication failure budget, for its lockouts.
+    pub sync_auth: Arc<SyncAuthGuard>,
 }
 
 /// Everything the admin plane needs at runtime.
@@ -75,6 +77,14 @@ pub struct AdminState {
 }
 
 impl AdminState {
+    /// Current lockouts of both planes, sorted by key.
+    pub fn lockouts(&self) -> Vec<crate::service::admin_auth::LockoutView> {
+        let mut all = self.auth.lockouts();
+        all.extend(self.runtime.sync_auth.lockouts());
+        all.sort_by(|a, b| a.key.cmp(&b.key));
+        all
+    }
+
     pub fn new(config: &Config, store: Store, auth: AdminAuth, runtime: AdminRuntime) -> Self {
         Self {
             store,
