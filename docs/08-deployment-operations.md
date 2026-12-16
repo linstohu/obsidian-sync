@@ -704,19 +704,33 @@ CouchDB 管理员密码会重新生成，不影响恢复（见 §7 开头）。
 
 **日志**：默认 JSON（`log.format = "pretty"` 改为便于阅读的格式）；每条请求日志包含 `request_id`、`plane`、`device_id` 或 `admin_id`、`vault_id`、路由类别、状态码、耗时、上下行字节数、客户端 IP。排查时常用的命令见 [10 §7](10-faq.md)。
 
-**指标**（M5 实现；`/metrics`，Prometheus 格式；需要登录，或来自 `admin.metrics_cidrs`）：
+**指标**：`/metrics`，Prometheus 文本格式，在管理面（`8081`）上。需要登录，或者来源地址在 `admin.metrics_cidrs` 中（与 `/readyz` 相同）；`private` 模式下来源还必须先通过 `allowed_cidrs`（§3.2）。
 
-| 指标 | 说明 |
-|---|---|
-| `obsync_sync_requests_total{route,status}` | 同步请求 |
-| `obsync_sync_request_duration_seconds{route}` | 同步请求耗时 |
-| `obsync_sync_bytes_total{direction}` | 流量 |
-| `obsync_sync_active_longpolls` | 挂起的长连接 |
-| `obsync_auth_failures_total{plane}` | 认证失败 |
-| `obsync_lockouts_active{plane}` | 当前锁定 |
-| `obsync_breaker_state` | 熔断状态 |
-| `obsync_reconcile_runs_total{result}` | 调和 |
-| `obsync_devices_online` | 在线设备 |
-| `obsync_couchdb_up` | CouchDB 可用性 |
+| 指标 | 类型 | 说明 |
+|---|---|---|
+| `obsync_build_info{version}` | gauge | 恒为 1，标签是 obsync 版本 |
+| `obsync_sync_requests_total{route,status}` | counter | 同步请求数。`route` 是路由类别（与日志中的 `route` 相同，如 `changes`、`bulk_docs`），认证失败等未到路由判断的请求为 `none`；`status` 是响应状态码 |
+| `obsync_sync_request_duration_seconds{route}` | histogram | 从收到请求到发出响应头的时间；不含响应体的传输，所以长轮询的挂起时间只在 CouchDB 推迟响应头时计入 |
+| `obsync_sync_bytes_total{direction}` | counter | 同步面的请求体（`direction="up"`）与响应体（`"down"`）字节数，不含 HTTP 头 |
+| `obsync_sync_active_longpolls` | gauge | 当前挂起的 `_changes` 长轮询与持续连接 |
+| `obsync_auth_failures_total{plane}` | counter | 认证失败，包括锁定期间被直接拒绝的尝试；`plane` 为 `sync` 或 `admin` |
+| `obsync_lockouts_active{plane}` | gauge | 当前生效的锁定 |
+| `obsync_breaker_state` | gauge | 同步面熔断：`0` 关闭（正常）、`1` 半开（试探）、`2` 打开（暂停转发） |
+| `obsync_reconcile_runs_total{result}` | counter | 调和器对单个仓库的调和次数，`result` 为 `ok` 或 `error` |
+| `obsync_devices_online` | gauge | 最近 3 分钟有请求的设备数 |
+| `obsync_couchdb_up` | gauge | 抓取时用管理员凭据访问 CouchDB 一次（超时 2 秒），成功为 `1` |
+
+计数器在 obsync 重启后从 0 开始，用 `rate()` / `increase()` 计算即可。
+
+**接入 Prometheus**：把 Prometheus 所在的地址加入 `metrics_cidrs`（`private` 模式下同时加入 `allowed_cidrs`），然后：
+
+```yaml
+scrape_configs:
+  - job_name: obsync
+    static_configs:
+      - targets: ["obsync-host:8081"]
+```
+
+常用告警条件：`obsync_couchdb_up == 0`、`obsync_breaker_state == 2`、`increase(obsync_auth_failures_total[15m])` 突增、`increase(obsync_reconcile_runs_total{result="error"}[1h]) > 0`。
 
 **健康检查**：`/healthz`（存活，无需登录）、`/readyz`（就绪：控制存储与 CouchDB 可用、首次调和已完成）。

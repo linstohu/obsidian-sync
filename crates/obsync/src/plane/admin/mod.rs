@@ -19,12 +19,12 @@ mod serve;
 
 pub use serve::serve;
 
-use std::sync::Arc;
+use std::{sync::Arc, time::Duration};
 
 use axum::{
     Extension, Json, Router,
     extract::State,
-    http::{HeaderMap, StatusCode},
+    http::{HeaderMap, StatusCode, header},
     middleware,
     response::{IntoResponse, Response},
     routing::{delete, get, post},
@@ -40,12 +40,16 @@ use crate::{
     config::Config,
     couch::CouchAdmin,
     crypto::MasterKey,
-    observe,
+    domain::time::now_ms,
+    observe::{
+        self,
+        metrics::{Metrics, Snapshot},
+    },
     plane::{Plane, net},
     reconcile,
     service::{
-        admin_auth::AdminAuth, events::EventBus, sync_auth_budget::SyncAuthGuard,
-        sync_breaker::SyncBreaker,
+        admin_auth::AdminAuth, events::EventBus, sync_activity::SyncActivity,
+        sync_auth_budget::SyncAuthGuard, sync_breaker::SyncBreaker, sync_limits::DeviceLimits,
     },
     store::Store,
 };
@@ -63,6 +67,10 @@ pub struct AdminRuntime {
     pub sync_auth: Arc<SyncAuthGuard>,
     /// The sync plane's circuit breaker, for the overview.
     pub breaker: Arc<SyncBreaker>,
+    /// The sync plane's state sampled into `/metrics`.
+    pub sync_activity: Arc<SyncActivity>,
+    pub sync_limits: Arc<DeviceLimits>,
+    pub metrics: Arc<Metrics>,
 }
 
 /// Everything the admin plane needs at runtime.
@@ -193,6 +201,7 @@ pub fn router(state: Arc<AdminState>) -> Router {
     Router::new()
         .route("/healthz", get(healthz))
         .route("/readyz", get(readyz))
+        .route("/metrics", get(metrics))
         .route("/api/auth/login", post(auth::login))
         .merge(authenticated)
         .fallback(console::fallback)
@@ -202,7 +211,10 @@ pub fn router(state: Arc<AdminState>) -> Router {
             browser::protect,
         ))
         .layer(middleware::from_fn_with_state(
-            Plane::Admin,
+            observe::http::Tracking {
+                plane: Plane::Admin,
+                metrics: None,
+            },
             observe::http::track,
         ))
 }
@@ -221,14 +233,7 @@ async fn readyz(
     Extension(client): Extension<Client>,
     headers: HeaderMap,
 ) -> Result<Response, ApiError> {
-    if !net::is_trusted(client.ip, &state.metrics_cidrs) {
-        let token = auth::session_token(&headers, client).ok_or_else(ApiError::unauthenticated)?;
-        state
-            .auth
-            .session(&token)
-            .await?
-            .ok_or_else(ApiError::unauthenticated)?;
-    }
+    require_monitoring_access(&state, client, &headers).await?;
     let store_ok = state.store.ping().await.is_ok();
     let couch_ok = match &state.runtime.couch {
         Some(couch) => couch.version().await.is_ok(),
@@ -246,6 +251,71 @@ async fn readyz(
             "status": if status == StatusCode::OK { "ready" } else { "not_ready" },
             "checks": { "control_store": check(store_ok), "couchdb": check(couch_ok) },
         })),
+    )
+        .into_response())
+}
+
+/// `/readyz` and `/metrics`: a session, or a client in
+/// `admin.metrics_cidrs`.
+async fn require_monitoring_access(
+    state: &AdminState,
+    client: Client,
+    headers: &HeaderMap,
+) -> Result<(), ApiError> {
+    if !net::is_trusted(client.ip, &state.metrics_cidrs) {
+        let token = auth::session_token(headers, client).ok_or_else(ApiError::unauthenticated)?;
+        state
+            .auth
+            .session(&token)
+            .await?
+            .ok_or_else(ApiError::unauthenticated)?;
+    }
+    Ok(())
+}
+
+/// How long `/metrics` waits for CouchDB for `obsync_couchdb_up`.
+const METRICS_COUCHDB_TIMEOUT: Duration = Duration::from_secs(2);
+
+/// Prometheus metrics (docs/08 §8).
+async fn metrics(
+    State(state): State<Arc<AdminState>>,
+    Extension(client): Extension<Client>,
+    headers: HeaderMap,
+) -> Result<Response, ApiError> {
+    require_monitoring_access(&state, client, &headers).await?;
+    let runtime = &state.runtime;
+    let count = |n: usize| u64::try_from(n).unwrap_or(u64::MAX);
+    let devices_online = state
+        .store
+        .device_counts(now_ms() - resources::ONLINE_WINDOW_MS)
+        .await?
+        .online;
+    let couchdb_up = match &runtime.couch {
+        Some(couch) => couch
+            .clone()
+            .with_timeout(METRICS_COUCHDB_TIMEOUT)
+            .version()
+            .await
+            .is_ok(),
+        None => false,
+    };
+    let snapshot = Snapshot {
+        active_longpolls: runtime.sync_limits.active_longpolls(),
+        sync_auth_failures: runtime.sync_activity.auth_failures(),
+        admin_auth_failures: state.auth.failures(),
+        sync_lockouts: count(runtime.sync_auth.lockouts().len()),
+        admin_lockouts: count(state.auth.lockouts().len()),
+        breaker_state: match runtime.breaker.view().state {
+            "open" => 2,
+            "half_open" => 1,
+            _ => 0,
+        },
+        devices_online: u64::try_from(devices_online).unwrap_or(0),
+        couchdb_up,
+    };
+    Ok((
+        [(header::CONTENT_TYPE, observe::metrics::CONTENT_TYPE)],
+        runtime.metrics.render(snapshot),
     )
         .into_response())
 }

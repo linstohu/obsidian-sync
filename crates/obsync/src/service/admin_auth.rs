@@ -123,6 +123,8 @@ pub struct AdminAuth {
     session_idle_ms: i64,
     session_max_ms: i64,
     reauth_window_ms: i64,
+    /// Failed authentications since start, for the metrics.
+    failures: std::sync::atomic::AtomicU64,
 }
 
 fn millis(duration: Duration) -> i64 {
@@ -166,7 +168,20 @@ impl AdminAuth {
             session_idle_ms: millis(config.session_idle),
             session_max_ms: millis(config.session_max),
             reauth_window_ms: millis(config.reauth_window),
+            failures: std::sync::atomic::AtomicU64::new(0),
         })
+    }
+
+    /// Failed authentications since start: wrong passwords at login,
+    /// reauthentication and password change, and attempts refused during a
+    /// lockout.
+    pub fn failures(&self) -> u64 {
+        self.failures.load(std::sync::atomic::Ordering::Relaxed)
+    }
+
+    fn count_failure(&self) {
+        self.failures
+            .fetch_add(1, std::sync::atomic::Ordering::Relaxed);
     }
 
     /// The hasher for new administrator passwords.
@@ -222,6 +237,8 @@ impl AdminAuth {
         let (delay, resolve_surge) = {
             let mut budget = self.budget();
             if let Some(retry_after) = budget.ip.locked(&ip, now) {
+                drop(budget);
+                self.count_failure();
                 return Err(AuthError::Locked { retry_after });
             }
             let active = budget.surge.active(now);
@@ -247,6 +264,7 @@ impl AdminAuth {
         username: Option<&str>,
         stage: &str,
     ) -> Result<(), AuthError> {
+        self.count_failure();
         let now = Instant::now();
         let (lockout, raise_surge) = {
             let mut budget = self.budget();

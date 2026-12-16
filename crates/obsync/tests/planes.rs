@@ -18,6 +18,7 @@ use obsync::{
     couch::forward::Upstream,
     crypto::MasterKey,
     crypto::PasswordHasher,
+    observe::metrics::Metrics,
     plane::{
         Bound,
         admin::{AdminRuntime, AdminState},
@@ -115,19 +116,23 @@ async fn start_with(admin: &str) -> Running {
     let store = Store::open(&dir.path().join("obsync.db")).await.unwrap().0;
     let sync_auth = Arc::new(SyncAuthGuard::new(store.clone(), &config.sync.auth_budget));
     let breaker = SyncBreaker::new(store.clone(), &config.sync.breaker);
+    let metrics = Arc::new(Metrics::new());
+    let activity = SyncActivity::new(store.clone());
+    let limits = DeviceLimits::new(&config.sync.limits);
     let state = Arc::new(SyncState {
         store: store.clone(),
         auth: DeviceAuthenticator::new(store.clone(), Arc::new(MasterKey::generate().0)).unwrap(),
         // Nothing is forwarded in these tests.
         upstream: Upstream::new(&config.couchdb.url),
-        activity: SyncActivity::new(store.clone()),
+        activity: Arc::clone(&activity),
         auth_guard: Arc::clone(&sync_auth),
-        limits: DeviceLimits::new(&config.sync.limits),
+        limits: Arc::clone(&limits),
         breaker: Arc::clone(&breaker),
         reconcile: None,
         trusted_proxies: Vec::new(),
         max_request_body: config.sync.max_request_body.as_u64(),
         server_uuid: "0".repeat(32),
+        metrics: Some(Arc::clone(&metrics)),
     });
     let hasher = PasswordHasher::insecure_fast();
     // One administrator who must change the password, one who need not.
@@ -148,6 +153,9 @@ async fn start_with(admin: &str) -> Running {
             reconcile: None,
             sync_auth,
             breaker,
+            sync_activity: activity,
+            sync_limits: limits,
+            metrics,
         },
     ));
     let (watcher, watcher_stopped) = tokio::sync::watch::channel(false);
@@ -503,6 +511,71 @@ async fn readyz_needs_a_session() {
     let ready = admin_call(server.admin, "GET", "/readyz", Some(&cookie), None).await;
     assert_eq!(status(&ready), 200, "{ready}");
     assert!(ready.contains(r#""status":"ready""#), "{ready}");
+    server.shutdown().await;
+}
+
+#[tokio::test]
+async fn metrics_need_a_session_or_a_metrics_cidr() {
+    let server = start().await;
+    let anonymous = request(server.admin, &get("/metrics")).await;
+    assert!(anonymous.starts_with("HTTP/1.1 401"), "{anonymous}");
+    let cookie = login_ops(server.admin).await;
+    let scraped = admin_call(server.admin, "GET", "/metrics", Some(&cookie), None).await;
+    assert_eq!(status(&scraped), 200, "{scraped}");
+    server.shutdown().await;
+}
+
+#[tokio::test]
+async fn metrics_count_sync_requests_and_auth_failures() {
+    let server = start_with(
+        r#"
+    access = "private"
+    allowed_cidrs = ["127.0.0.1/32"]
+    metrics_cidrs = ["127.0.0.1/32"]
+"#,
+    )
+    .await;
+    // Two unauthenticated sync requests and one failed admin login.
+    for _ in 0..2 {
+        let refused = request(server.sync, &get("/")).await;
+        assert!(refused.starts_with("HTTP/1.1 401"), "{refused}");
+    }
+    let failed = admin_call(
+        server.admin,
+        "POST",
+        "/api/auth/login",
+        None,
+        Some(r#"{"username":"ops","password":"wrong-password-entirely"}"#),
+    )
+    .await;
+    assert_eq!(status(&failed), 401, "{failed}");
+
+    let scraped = request(server.admin, &get("/metrics")).await;
+    assert!(scraped.starts_with("HTTP/1.1 200"), "{scraped}");
+    assert!(
+        scraped.contains("content-type: application/openmetrics-text"),
+        "{scraped}"
+    );
+    let has = |line: &str| scraped.lines().any(|l| l == line);
+    for line in [
+        r#"obsync_sync_requests_total{route="none",status="401"} 2"#,
+        r#"obsync_sync_request_duration_seconds_count{route="none"} 2"#,
+        r#"obsync_auth_failures_total{plane="sync"} 2"#,
+        r#"obsync_auth_failures_total{plane="admin"} 1"#,
+        "obsync_breaker_state 0",
+        "obsync_couchdb_up 0",
+        "obsync_sync_active_longpolls 0",
+    ] {
+        assert!(has(line), "missing {line:?} in {scraped}");
+    }
+    // The 401 bodies went down to the devices.
+    let down = scraped
+        .lines()
+        .find_map(|l| l.strip_prefix(r#"obsync_sync_bytes_total{direction="down"} "#))
+        .expect("bytes down");
+    assert!(down.parse::<u64>().unwrap() > 0, "{scraped}");
+    // Admin requests are not counted as sync requests.
+    assert!(!scraped.contains(r#"route="metrics""#), "{scraped}");
     server.shutdown().await;
 }
 

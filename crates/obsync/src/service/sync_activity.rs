@@ -36,6 +36,8 @@ struct Pending {
 pub struct SyncActivity {
     store: Store,
     pending: Mutex<Pending>,
+    /// Failed authentications since start, for the metrics.
+    auth_failures: std::sync::atomic::AtomicU64,
 }
 
 impl std::fmt::Debug for SyncActivity {
@@ -49,7 +51,15 @@ impl SyncActivity {
         Arc::new(Self {
             store,
             pending: Mutex::new(Pending::default()),
+            auth_failures: std::sync::atomic::AtomicU64::new(0),
         })
+    }
+
+    /// Failed authentications since start, including attempts refused
+    /// during a lockout.
+    pub fn auth_failures(&self) -> u64 {
+        self.auth_failures
+            .load(std::sync::atomic::Ordering::Relaxed)
     }
 
     fn pending(&self) -> std::sync::MutexGuard<'_, Pending> {
@@ -59,6 +69,8 @@ impl SyncActivity {
     /// Counts a failed authentication. `login` is kept only if it is a
     /// syntactically valid login, so arbitrary input never reaches the log.
     pub fn auth_failed(&self, login: Option<&str>, ip: IpAddr, failure: AuthFailure) {
+        self.auth_failures
+            .fetch_add(1, std::sync::atomic::Ordering::Relaxed);
         let login = login
             .filter(|login| device::validate_login(login).is_ok())
             .map(str::to_owned);

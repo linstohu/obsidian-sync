@@ -32,7 +32,11 @@ use zeroize::Zeroizing;
 use crate::{
     config::Config,
     couch::forward::{self, BoxError, Forward, ForwardError, IdleTimeout, Upstream},
-    observe::{self, http::RequestId},
+    observe::{
+        self,
+        http::{RequestId, RouteSlot},
+        metrics::Metrics,
+    },
     plane::{Plane, net},
     policy::{
         breaker::Outcome,
@@ -73,6 +77,9 @@ pub struct SyncState {
     pub reconcile: Option<reconcile::Handle>,
     pub trusted_proxies: Vec<IpNet>,
     pub max_request_body: u64,
+    /// Request, duration and byte metrics; `None` in tests that do not
+    /// look at them.
+    pub metrics: Option<Arc<Metrics>>,
     /// Answered as `uuid` on `GET /`; see [`server_uuid`].
     pub server_uuid: String,
 }
@@ -95,12 +102,16 @@ pub fn router(config: &Config, state: Arc<SyncState>) -> Router {
         &config.sync.cors_origins,
         &config.sync.cors_extra_headers,
     ));
+    let state_metrics = state.metrics.clone();
     Router::new()
         .fallback(handle)
         .with_state(state)
         .layer(middleware::from_fn_with_state(cors, cors::layer))
         .layer(middleware::from_fn_with_state(
-            Plane::Sync,
+            observe::http::Tracking {
+                plane: Plane::Sync,
+                metrics: state_metrics,
+            },
             observe::http::track,
         ))
 }
@@ -112,6 +123,13 @@ async fn handle(
 ) -> Response {
     let ip = net::client_ip(peer.ip(), request.headers(), &state.trusted_proxies);
     let span = tracing::Span::current();
+    let slot = request.extensions().get::<RouteSlot>().cloned();
+    let record_route = |route: &'static str| {
+        span.record("route", route);
+        if let Some(slot) = &slot {
+            slot.set(route);
+        }
+    };
 
     // Authentication and authorisation: one indistinguishable 401.
     // A locked-out caller gets the same 401 without its credentials being
@@ -170,7 +188,7 @@ async fn handle(
     ) {
         Ok(allowed) => allowed,
         Err(denial) => {
-            span.record("route", denial.category());
+            record_route(denial.category());
             return match denial {
                 Denial::Forbidden(category) => {
                     state.activity.forbidden(&device.device_id, category);
@@ -187,7 +205,7 @@ async fn handle(
             };
         }
     };
-    span.record("route", allowed.route.category());
+    record_route(allowed.route.category());
 
     // Per-device rate and concurrency (docs/04 §7); the permit is held
     // until the response body has been sent.

@@ -16,7 +16,8 @@ use crate::{
     config::Config,
     couch::{CouchAdmin, CouchError, forward::Upstream},
     crypto::{PasswordHasher, random},
-    observe, plane, reconcile,
+    observe::{self, metrics::Metrics},
+    plane, reconcile,
     service::{
         admin_auth::AdminAuth, device_auth::DeviceAuthenticator, sync_activity::SyncActivity,
         sync_auth_budget::SyncAuthGuard, sync_breaker::SyncBreaker, sync_limits::DeviceLimits,
@@ -270,24 +271,28 @@ async fn serve(args: ConfigArgs) -> anyhow::Result<()> {
     let master_key = Arc::new(master_key);
     let couch_for_admin = couch.clone();
     let reconciler = reconcile::Reconciler::new(store.clone(), couch, Arc::clone(&master_key));
-    let (mut runner, reconcile_handle) = reconcile::Runner::new(reconciler);
+    let metrics = Arc::new(Metrics::new());
+    let (runner, reconcile_handle) = reconcile::Runner::new(reconciler);
+    let mut runner = runner.with_metrics(Arc::clone(&metrics));
     runner.full_pass().await;
 
     let activity = SyncActivity::new(store.clone());
     let sync_auth = Arc::new(SyncAuthGuard::new(store.clone(), &config.sync.auth_budget));
     let breaker = SyncBreaker::new(store.clone(), &config.sync.breaker);
+    let limits = DeviceLimits::new(&config.sync.limits);
     let sync_state = Arc::new(plane::sync::SyncState {
         store: store.clone(),
         auth: DeviceAuthenticator::new(store.clone(), Arc::clone(&master_key))?,
         upstream: Upstream::new(&config.couchdb.url),
         activity: Arc::clone(&activity),
         auth_guard: Arc::clone(&sync_auth),
-        limits: DeviceLimits::new(&config.sync.limits),
+        limits: Arc::clone(&limits),
         breaker: Arc::clone(&breaker),
         reconcile: Some(reconcile_handle.clone()),
         trusted_proxies: config.sync.trusted_proxies.clone(),
         max_request_body: config.sync.max_request_body.as_u64(),
         server_uuid: plane::sync::server_uuid(&installation_id),
+        metrics: Some(Arc::clone(&metrics)),
     });
 
     let admin_state = Arc::new(plane::admin::AdminState::new(
@@ -300,6 +305,9 @@ async fn serve(args: ConfigArgs) -> anyhow::Result<()> {
             reconcile: Some(reconcile_handle),
             sync_auth,
             breaker,
+            sync_activity: Arc::clone(&activity),
+            sync_limits: limits,
+            metrics,
         },
     ));
 

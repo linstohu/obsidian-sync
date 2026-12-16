@@ -81,6 +81,14 @@ impl DeviceLimits {
         })
     }
 
+    /// Open longpoll and continuous `_changes` feeds of all devices.
+    pub fn active_longpolls(&self) -> u64 {
+        self.devices()
+            .values()
+            .map(|state| u64::from(state.longpoll))
+            .sum()
+    }
+
     fn devices(&self) -> MutexGuard<'_, HashMap<String, DeviceState>> {
         // Counters only; a panic cannot leave them meaningfully broken.
         self.devices.lock().unwrap_or_else(PoisonError::into_inner)

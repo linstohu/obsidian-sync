@@ -389,7 +389,7 @@ docs/
 | API 规范 | utoipa 生成 OpenAPI |
 | 前端内嵌 | rust-embed |
 | 配置 | figment（TOML + 环境变量） |
-| 可观测性 | tracing（JSON）、metrics + Prometheus |
+| 可观测性 | tracing（JSON）、prometheus-client（Prometheus 官方客户端：注册表显式传递、没有全局状态，便于测试；默认无额外依赖） |
 | 测试 | proptest、testcontainers（真实 CouchDB） |
 
 ### 6.2 控制台

@@ -1,5 +1,5 @@
-//! Observability: logging, request IDs and access logs. Audit, alerts,
-//! metrics and the event bus will live here as well.
+//! Observability: logging, request IDs, access logs and metrics.
 
 pub mod http;
 pub mod logging;
+pub mod metrics;

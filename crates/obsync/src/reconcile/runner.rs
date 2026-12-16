@@ -11,13 +11,17 @@
 
 use std::{
     collections::HashMap,
+    sync::Arc,
     time::{Duration, Instant},
 };
 
 use tokio::sync::{mpsc, watch};
 
 use super::{Outcome, ReconcileError, Reconciler};
-use crate::store::{NewAlert, Severity};
+use crate::{
+    observe::metrics::Metrics,
+    store::{NewAlert, Severity},
+};
 
 const PENDING_SCAN: Duration = Duration::from_secs(2);
 const FULL_PASS: Duration = Duration::from_secs(5 * 60);
@@ -60,6 +64,7 @@ pub struct Runner {
     rx: mpsc::UnboundedReceiver<Request>,
     backoff: HashMap<String, Instant>,
     unreachable_streak: u32,
+    metrics: Option<Arc<Metrics>>,
 }
 
 impl Runner {
@@ -70,8 +75,16 @@ impl Runner {
             rx,
             backoff: HashMap::new(),
             unreachable_streak: 0,
+            metrics: None,
         };
         (runner, Handle { tx })
+    }
+
+    /// Counts each vault reconciliation in `metrics`.
+    #[must_use]
+    pub fn with_metrics(mut self, metrics: Arc<Metrics>) -> Self {
+        self.metrics = Some(metrics);
+        self
     }
 
     /// Node configuration and every vault, ignoring backoff. Run once at
@@ -185,7 +198,11 @@ impl Runner {
     }
 
     async fn reconcile(&mut self, vault_id: &str) {
-        match self.reconciler.reconcile_vault(vault_id).await {
+        let result = self.reconciler.reconcile_vault(vault_id).await;
+        if let Some(metrics) = &self.metrics {
+            metrics.reconcile_run(result.is_ok());
+        }
+        match result {
             Ok(outcome) => {
                 self.couch_reachable().await;
                 self.succeeded(vault_id, outcome).await;

@@ -16,7 +16,7 @@
 | `/api/auth/login` | 否 | 登录 |
 | `/healthz` | 否 | 进程存活 |
 | `/readyz` | 是 | 控制存储与 CouchDB 可用、首次调和已完成 |
-| `/metrics` | 是 | Prometheus 指标（M5 实现） |
+| `/metrics` | 是 | Prometheus 指标（[08 §8](08-deployment-operations.md)） |
 | `/api/*`（其余） | 是 | 管理 API |
 | `/api/events` | 是 | SSE 事件流 |
 
