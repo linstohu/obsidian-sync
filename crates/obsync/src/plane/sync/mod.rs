@@ -35,6 +35,7 @@ use crate::{
     observe::{self, http::RequestId},
     plane::{Plane, net},
     policy::{
+        breaker::Outcome,
         bulk_docs::{self, BulkDocsDenial},
         route::{self, Denial, Feed, Route},
     },
@@ -43,6 +44,7 @@ use crate::{
         device_auth::{AuthFailure, AuthenticatedDevice, DeviceAuthenticator},
         sync_activity::SyncActivity,
         sync_auth_budget::SyncAuthGuard,
+        sync_breaker::SyncBreaker,
         sync_limits::{DeviceLimits, Permit},
     },
     store::{NewAlert, Severity, Store},
@@ -66,6 +68,8 @@ pub struct SyncState {
     pub auth_guard: Arc<SyncAuthGuard>,
     /// Per-device rate and concurrency limits.
     pub limits: Arc<DeviceLimits>,
+    /// Pauses forwarding while CouchDB keeps failing.
+    pub breaker: Arc<SyncBreaker>,
     pub reconcile: Option<reconcile::Handle>,
     pub trusted_proxies: Vec<IpNet>,
     pub max_request_body: u64,
@@ -364,6 +368,15 @@ async fn forward(
         Limited::new(body, limit_usize).boxed_unsync()
     };
 
+    // While CouchDB keeps failing, answer at once instead of piling up
+    // requests (docs/04 §8).
+    let ticket = match state.breaker.admit() {
+        Ok(ticket) => ticket,
+        Err(retry_after) => {
+            let seconds = retry_after.as_secs_f64().ceil().max(1.0) as u64;
+            return respond::unavailable(seconds);
+        }
+    };
     let wait = waits(route);
     let result = state
         .upstream
@@ -379,15 +392,26 @@ async fn forward(
         })
         .await;
 
+    // `4xx` proves CouchDB answers; client-side errors say nothing about it.
     let upstream = match result {
-        Ok(response) => response,
+        Ok(response) => {
+            let outcome = if response.status().is_server_error() {
+                Outcome::Failure
+            } else {
+                Outcome::Success
+            };
+            ticket.record(outcome).await;
+            response
+        }
         Err(ForwardError::BodyTooLarge) => return respond::too_large(),
         Err(ForwardError::HeaderTimeout) => {
             tracing::warn!(route = route.category(), "CouchDB response timed out");
+            ticket.record(Outcome::Failure).await;
             return respond::gateway_timeout();
         }
         Err(ForwardError::Connect(error)) => {
             tracing::error!(%error, "CouchDB is unreachable");
+            ticket.record(Outcome::ConnectFailure).await;
             return respond::unavailable(RETRY_AFTER_SECS);
         }
         Err(ForwardError::Other(error)) => {

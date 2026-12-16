@@ -489,6 +489,21 @@ export interface components {
             /** Format: int64 */
             ts: number;
         };
+        /** @description The breaker as the admin plane shows it. */
+        BreakerView: {
+            /**
+             * Format: int32
+             * @description Openings in a row without a successful probe.
+             */
+            level: number;
+            /** @description `closed`, `open` or `half_open`. */
+            state: string;
+            /**
+             * Format: int64
+             * @description While open: when the next probe is allowed, in ms since the epoch.
+             */
+            until?: number | null;
+        };
         /** @description What a person enters in Self-hosted LiveSync. Returned once only. */
         Connection: {
             database: string;
@@ -631,8 +646,8 @@ export interface components {
             section: string;
         };
         Overview: {
-            /** @description Circuit breaker state; arrives with the breaker in M4. */
-            breaker?: unknown;
+            /** @description The sync plane's circuit breaker. */
+            breaker: components["schemas"]["BreakerView"];
             devices: components["schemas"]["DeviceCounts"];
             health: components["schemas"]["Health"];
             online_devices: components["schemas"]["DeviceView"][];

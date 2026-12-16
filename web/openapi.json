@@ -1723,6 +1723,34 @@
           }
         }
       },
+      "BreakerView": {
+        "type": "object",
+        "description": "The breaker as the admin plane shows it.",
+        "required": [
+          "state",
+          "level"
+        ],
+        "properties": {
+          "level": {
+            "type": "integer",
+            "format": "int32",
+            "description": "Openings in a row without a successful probe.",
+            "minimum": 0
+          },
+          "state": {
+            "type": "string",
+            "description": "`closed`, `open` or `half_open`."
+          },
+          "until": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64",
+            "description": "While open: when the next probe is allowed, in ms since the epoch."
+          }
+        }
+      },
       "Connection": {
         "type": "object",
         "description": "What a person enters in Self-hosted LiveSync. Returned once only.",
@@ -2230,6 +2258,7 @@
         "type": "object",
         "required": [
           "health",
+          "breaker",
           "unacknowledged_alerts",
           "vaults",
           "devices",
@@ -2237,7 +2266,8 @@
         ],
         "properties": {
           "breaker": {
-            "description": "Circuit breaker state; arrives with the breaker in M4."
+            "$ref": "#/components/schemas/BreakerView",
+            "description": "The sync plane's circuit breaker."
           },
           "devices": {
             "$ref": "#/components/schemas/DeviceCounts"

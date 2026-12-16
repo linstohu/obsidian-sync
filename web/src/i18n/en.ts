@@ -131,6 +131,8 @@ export const en = {
   },
   banner: {
     couchdb: "CouchDB is unavailable. Devices cannot sync until it is back.",
+    breaker:
+      "CouchDB keeps failing, so sync requests are paused briefly. obsync retries by itself; devices catch up afterwards.",
   },
   severity: {
     info: "Info",

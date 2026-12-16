@@ -53,6 +53,8 @@ struct Snapshot {
     alerts: HashMap<String, (String, String)>,
     lockouts: HashSet<String>,
     couch_ok: Option<bool>,
+    /// `closed`, `open` or `half_open`.
+    breaker: &'static str,
 }
 
 fn vault_map(rows: Vec<VaultSnapshot>) -> HashMap<String, (String, Option<String>)> {
@@ -88,6 +90,7 @@ async fn take(state: &AdminState, probe_couch: bool, previous: Option<bool>) -> 
             .collect(),
         lockouts: state.lockouts().into_iter().map(|l| l.key).collect(),
         couch_ok,
+        breaker: state.runtime.breaker.view().state,
     })
 }
 
@@ -137,6 +140,9 @@ fn publish_changes(bus: &EventBus, old: &Snapshot, new: &Snapshot) {
             "lockout.changed",
             json!({ "key": key, "locked": new.lockouts.contains(key) }),
         );
+    }
+    if old.breaker != new.breaker && !old.breaker.is_empty() {
+        bus.publish("breaker.changed", json!({ "state": new.breaker }));
     }
     if let (Some(was), Some(now)) = (old.couch_ok, new.couch_ok)
         && was != now
@@ -273,6 +279,7 @@ mod tests {
             alerts: HashMap::from([("a1".into(), ("reconcile_failed".into(), "warning".into()))]),
             lockouts: HashSet::from(["admin_login:10.0.0.1".into()]),
             couch_ok: Some(true),
+            breaker: "closed",
         };
         let new = Snapshot {
             vaults: HashMap::from([("v1".into(), ("ready".into(), None))]),
@@ -280,6 +287,7 @@ mod tests {
             alerts: HashMap::from([("a2".into(), ("admin_login_surge".into(), "warning".into()))]),
             lockouts: HashSet::new(),
             couch_ok: Some(false),
+            breaker: "open",
         };
         publish_changes(&bus, &old, &new);
         let mut seen = Vec::new();
@@ -292,6 +300,7 @@ mod tests {
             [
                 "alert.raised",
                 "alert.resolved",
+                "breaker.changed",
                 "device.connected",
                 "device.presence",
                 "health.changed",

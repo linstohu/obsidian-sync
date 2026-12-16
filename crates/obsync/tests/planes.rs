@@ -25,7 +25,8 @@ use obsync::{
     },
     service::{
         Actor, admin_auth::AdminAuth, admins, device_auth::DeviceAuthenticator,
-        sync_activity::SyncActivity, sync_auth_budget::SyncAuthGuard, sync_limits::DeviceLimits,
+        sync_activity::SyncActivity, sync_auth_budget::SyncAuthGuard, sync_breaker::SyncBreaker,
+        sync_limits::DeviceLimits,
     },
     store::Store,
 };
@@ -113,6 +114,7 @@ async fn start_with(admin: &str) -> Running {
     let dir = tempfile::tempdir().unwrap();
     let store = Store::open(&dir.path().join("obsync.db")).await.unwrap().0;
     let sync_auth = Arc::new(SyncAuthGuard::new(store.clone(), &config.sync.auth_budget));
+    let breaker = SyncBreaker::new(store.clone(), &config.sync.breaker);
     let state = Arc::new(SyncState {
         store: store.clone(),
         auth: DeviceAuthenticator::new(store.clone(), Arc::new(MasterKey::generate().0)).unwrap(),
@@ -121,6 +123,7 @@ async fn start_with(admin: &str) -> Running {
         activity: SyncActivity::new(store.clone()),
         auth_guard: Arc::clone(&sync_auth),
         limits: DeviceLimits::new(&config.sync.limits),
+        breaker: Arc::clone(&breaker),
         reconcile: None,
         trusted_proxies: Vec::new(),
         max_request_body: config.sync.max_request_body.as_u64(),
@@ -144,6 +147,7 @@ async fn start_with(admin: &str) -> Running {
             master_key: Arc::new(MasterKey::generate().0),
             reconcile: None,
             sync_auth,
+            breaker,
         },
     ));
     let (watcher, watcher_stopped) = tokio::sync::watch::channel(false);

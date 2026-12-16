@@ -16,6 +16,7 @@ const overview = (vaults: number, devices: number, neverSeen: number): Schemas["
   },
   devices: { total: devices, active: devices, disabled: 0, online: 0, never_seen: neverSeen },
   online_devices: [],
+  breaker: { state: "closed", level: 0 },
 });
 
 const system = (publicUrl: string, nodeOk = true): Schemas["SystemView"] => ({

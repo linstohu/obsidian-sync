@@ -186,6 +186,15 @@ function Banners() {
           {t("banner.couchdb")}
         </div>
       )}
+      {overview?.health.couchdb !== "unavailable" && overview?.breaker.state === "open" && (
+        <div
+          role="alert"
+          className="flex items-center gap-2 bg-amber-500 px-4 py-2 text-sm text-black"
+        >
+          <TriangleAlertIcon className="size-4 shrink-0" />
+          {t("banner.breaker")}
+        </div>
+      )}
       {stream === "reconnecting" && (
         <div role="status" className="bg-muted px-4 py-1.5 text-xs text-muted-foreground">
           {t("stream.reconnecting")}

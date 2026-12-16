@@ -43,7 +43,10 @@ use crate::{
     observe,
     plane::{Plane, net},
     reconcile,
-    service::{admin_auth::AdminAuth, events::EventBus, sync_auth_budget::SyncAuthGuard},
+    service::{
+        admin_auth::AdminAuth, events::EventBus, sync_auth_budget::SyncAuthGuard,
+        sync_breaker::SyncBreaker,
+    },
     store::Store,
 };
 
@@ -58,6 +61,8 @@ pub struct AdminRuntime {
     pub reconcile: Option<reconcile::Handle>,
     /// The sync plane's authentication failure budget, for its lockouts.
     pub sync_auth: Arc<SyncAuthGuard>,
+    /// The sync plane's circuit breaker, for the overview.
+    pub breaker: Arc<SyncBreaker>,
 }
 
 /// Everything the admin plane needs at runtime.

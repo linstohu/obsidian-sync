@@ -129,6 +129,7 @@ export const zhCN: Resources = {
   },
   banner: {
     couchdb: "CouchDB 不可用，恢复之前设备无法同步。",
+    breaker: "CouchDB 持续出错，同步请求暂时暂停。obsync 会自动重试，恢复后设备会自动追上。",
   },
   severity: {
     info: "提示",

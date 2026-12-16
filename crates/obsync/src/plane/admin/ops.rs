@@ -16,6 +16,7 @@ use super::{
     extract::{ApiQuery, Context},
     resources::{DeviceView, ONLINE_WINDOW_MS},
 };
+use crate::service::sync_breaker::BreakerView;
 use crate::{
     config::Config,
     domain::time::now_ms,
@@ -89,8 +90,8 @@ async fn health(state: &AdminState) -> Health {
 #[derive(Debug, Serialize, utoipa::ToSchema)]
 pub struct Overview {
     health: Health,
-    /// Circuit breaker state; arrives with the breaker in M4.
-    breaker: Option<Value>,
+    /// The sync plane's circuit breaker.
+    breaker: BreakerView,
     unacknowledged_alerts: i64,
     vaults: VaultCounts,
     devices: DeviceCounts,
@@ -111,7 +112,7 @@ pub async fn overview(State(state): State<Arc<AdminState>>) -> ApiResult<Json<Ov
         .await?;
     Ok(Json(Overview {
         health: health(&state).await,
-        breaker: None,
+        breaker: state.runtime.breaker.view(),
         unacknowledged_alerts: state.store.unacked_open_alerts().await?,
         vaults: state.store.vault_counts().await?,
         devices: state.store.device_counts(online_since).await?,
