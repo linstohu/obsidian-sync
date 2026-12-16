@@ -1,4 +1,4 @@
-import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { useQuery } from "@tanstack/react-query";
 import { Link } from "@tanstack/react-router";
 import {
   CircleAlertIcon,
@@ -8,17 +8,15 @@ import {
 } from "lucide-react";
 import type { ReactNode } from "react";
 import { useTranslation } from "react-i18next";
-import { toast } from "sonner";
-import { api, call, type Schemas } from "@/api/client";
+import type { Schemas } from "@/api/client";
 import { openAlertsQuery, overviewQuery, recentAuditQuery, systemQuery } from "@/api/queries";
+import { AlertItem } from "@/components/alert-item";
 import { ErrorAlert } from "@/components/error-alert";
 import { PageHeader } from "@/components/page-header";
-import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Skeleton } from "@/components/ui/skeleton";
-import { errorMessage } from "@/i18n";
-import { actorLabel, alertTitle, auditSentence, severityLabel } from "@/lib/describe";
+import { actorLabel, auditSentence } from "@/lib/describe";
 import { formatRelative } from "@/lib/format";
 import { cn } from "@/lib/utils";
 import { CreateVaultDialog } from "./vaults";
@@ -107,20 +105,7 @@ function Totals({ overview }: { overview: Overview }) {
 
 function Alerts() {
   const { t } = useTranslation();
-  const queryClient = useQueryClient();
   const alerts = useQuery(openAlertsQuery);
-  const ack = useMutation({
-    mutationFn: (id: string) =>
-      call(api.POST("/api/alerts/{id}/ack", { params: { path: { id } } })),
-    onSuccess: () => {
-      toast.success(t("overview.acknowledged"));
-      return Promise.all([
-        queryClient.invalidateQueries({ queryKey: ["alerts"] }),
-        queryClient.invalidateQueries({ queryKey: ["overview"] }),
-      ]);
-    },
-    onError: (error) => toast.error(errorMessage(error)),
-  });
   if (alerts.isPending) return <Skeleton className="h-16" />;
   if (alerts.isError) return <ErrorAlert error={alerts.error} />;
   if (alerts.data.items.length === 0) {
@@ -129,34 +114,7 @@ function Alerts() {
   return (
     <ul className="grid gap-3">
       {alerts.data.items.map((alert) => (
-        <li key={alert.id} className="flex flex-wrap items-center gap-x-3 gap-y-1">
-          <Badge variant={alert.severity === "critical" ? "destructive" : "secondary"}>
-            {severityLabel(alert.severity)}
-          </Badge>
-          {alert.target_kind === "vault" && alert.target_id ? (
-            <Link
-              to="/vaults/$vaultId"
-              params={{ vaultId: alert.target_id }}
-              className="font-medium hover:underline"
-            >
-              {alertTitle(alert.kind)}
-            </Link>
-          ) : (
-            <span className="font-medium">{alertTitle(alert.kind)}</span>
-          )}
-          <span className="text-sm text-muted-foreground">
-            {formatRelative(alert.last_at)} · {t("overview.times", { count: alert.count })}
-          </span>
-          <Button
-            className="ml-auto"
-            size="sm"
-            variant="outline"
-            disabled={ack.isPending}
-            onClick={() => ack.mutate(alert.id)}
-          >
-            {t("overview.acknowledge")}
-          </Button>
-        </li>
+        <AlertItem key={alert.id} alert={alert} />
       ))}
     </ul>
   );

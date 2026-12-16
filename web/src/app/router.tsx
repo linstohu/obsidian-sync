@@ -21,6 +21,7 @@ import { DevicesPage, validateDeviceSearch } from "@/pages/devices";
 import { LoginPage, safeRedirect } from "@/pages/login";
 import { OverviewPage } from "@/pages/overview";
 import { ForcedPasswordPage } from "@/pages/password";
+import { SecurityPage } from "@/pages/security";
 import { SystemPage } from "@/pages/system";
 import { UserDetailPage } from "@/pages/user-detail";
 import { UsersPage } from "@/pages/users";
@@ -146,6 +147,11 @@ const deviceRoute = createRoute({
     return <DeviceDetailPage deviceId={deviceRoute.useParams().deviceId} />;
   },
 });
+const securityRoute = createRoute({
+  getParentRoute: () => appRoute,
+  path: "/security",
+  component: SecurityPage,
+});
 const auditRoute = createRoute({
   getParentRoute: () => appRoute,
   path: "/audit",
@@ -183,6 +189,7 @@ export const router = createRouter({
       devicesRoute,
       newDeviceRoute,
       deviceRoute,
+      securityRoute,
       auditRoute,
       accountRoute,
       adminsRoute,

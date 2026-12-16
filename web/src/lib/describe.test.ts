@@ -1,7 +1,7 @@
 import { beforeAll, describe, expect, it } from "vitest";
 import type { Schemas } from "@/api/client";
 import { i18n } from "@/i18n";
-import { alertTitle, auditSentence } from "./describe";
+import { alertTitle, auditSentence, compactionSizes } from "./describe";
 
 const row = (action: string, detail: object | null): Schemas["AuditRow"] => ({
   id: "1",
@@ -28,5 +28,17 @@ describe("describe", () => {
     expect(auditSentence(row("something.new", null))).toBe("something.new");
     expect(alertTitle("reconcile_failed")).toBe("Vault setup or upkeep failed");
     expect(alertTitle("brand_new")).toBe("Alert: brand_new");
+  });
+});
+
+describe("compaction sizes", () => {
+  it("reads the sizes and ignores anything else", () => {
+    expect(compactionSizes('{"file_size_before":41268,"file_size_after":33082}')).toEqual({
+      before: 41268,
+      after: 33082,
+    });
+    expect(compactionSizes('{"file_size_before":null,"file_size_after":1}')).toBeNull();
+    expect(compactionSizes("not json")).toBeNull();
+    expect(compactionSizes(null)).toBeNull();
   });
 });

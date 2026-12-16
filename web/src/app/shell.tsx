@@ -10,6 +10,7 @@ import {
   MonitorSmartphoneIcon,
   ScrollTextIcon,
   ServerIcon,
+  ShieldAlertIcon,
   ShieldIcon,
   TriangleAlertIcon,
   UserCogIcon,
@@ -57,6 +58,7 @@ type NavItem = {
     | "/"
     | "/users"
     | "/vaults"
+    | "/security"
     | "/devices"
     | "/audit"
     | "/settings/account"
@@ -226,6 +228,7 @@ export function Shell() {
                 : [{ to: "/users" as const, label: t("nav.users"), icon: UsersIcon }]),
               { to: "/vaults", label: t("nav.vaults"), icon: LibraryIcon },
               { to: "/devices", label: t("nav.devices"), icon: MonitorSmartphoneIcon },
+              { to: "/security", label: t("nav.security"), icon: ShieldAlertIcon },
               { to: "/audit", label: t("nav.audit"), icon: ScrollTextIcon },
             ]}
           />

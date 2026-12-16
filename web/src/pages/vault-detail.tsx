@@ -15,7 +15,12 @@ import { useTranslation } from "react-i18next";
 import { toast } from "sonner";
 import { z } from "zod";
 import { ApiError, api, call, type Schemas } from "@/api/client";
-import { devicesListQuery, storageAccountsQuery, vaultQuery } from "@/api/queries";
+import {
+  devicesListQuery,
+  lastCompactionQuery,
+  storageAccountsQuery,
+  vaultQuery,
+} from "@/api/queries";
 import { DangerDialog } from "@/components/danger-dialog";
 import { ErrorAlert } from "@/components/error-alert";
 import { HistoryLink } from "@/components/history-link";
@@ -39,6 +44,7 @@ import { Input } from "@/components/ui/input";
 import { Separator } from "@/components/ui/separator";
 import { Skeleton } from "@/components/ui/skeleton";
 import { VaultState } from "@/components/vault-state";
+import { compactionSizes } from "@/lib/describe";
 import { formatBytes, formatDateTime, formatRelative } from "@/lib/format";
 import { displayText } from "@/lib/rules";
 import { useAction } from "@/lib/use-action";
@@ -176,14 +182,28 @@ function Maintenance({ vault }: { vault: Vault }) {
       toast.success(t("vaults.resetStarted"));
     },
   });
+  // When a compaction starts here, poll its audit entry until a newer one
+  // than `seen` appears (the server records it once CouchDB is done).
+  const [awaiting, setAwaiting] = useState<{ seen?: string; at: number } | null>(null);
+  const lastCompaction = useQuery({
+    ...lastCompactionQuery(vault.id),
+    refetchInterval: (query) =>
+      awaiting &&
+      query.state.data?.items[0]?.id === awaiting.seen &&
+      Date.now() - awaiting.at < 30 * 60_000
+        ? 3_000
+        : false,
+  }).data?.items[0];
   const compact = useAction({
     run: () => call(api.POST("/api/vaults/{id}/compact", { params: { path: { id: vault.id } } })),
     invalidates: [["vaults"]],
     onSuccess: () => {
+      setAwaiting({ seen: lastCompaction?.id, at: Date.now() });
       toast.success(t("vaults.compactStarted"));
     },
   });
   const compacting = compact.isPending || vault.stats?.compact_running === true;
+  const compactedSizes = compactionSizes(lastCompaction?.detail);
   const remove = useAction({
     run: () =>
       call(
@@ -227,7 +247,18 @@ function Maintenance({ vault }: { vault: Vault }) {
         </div>
         <Separator />
         <div className="flex flex-wrap items-center justify-between gap-2">
-          <p className="max-w-prose text-sm text-muted-foreground">{t("vaults.compactBody")}</p>
+          <div className="grid max-w-prose gap-1 text-sm text-muted-foreground">
+            <p>{t("vaults.compactBody")}</p>
+            {lastCompaction && compactedSizes && (
+              <p>
+                {t("vaults.lastCompaction", {
+                  when: formatRelative(lastCompaction.ts),
+                  before: formatBytes(compactedSizes.before),
+                  after: formatBytes(compactedSizes.after),
+                })}
+              </p>
+            )}
+          </div>
           <Button
             variant="outline"
             disabled={busy || compacting || !vault.stats}

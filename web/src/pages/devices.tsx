@@ -1,13 +1,20 @@
-import { useInfiniteQuery } from "@tanstack/react-query";
+import { useInfiniteQuery, useQuery } from "@tanstack/react-query";
 import { Link, useNavigate } from "@tanstack/react-router";
 import { PlusIcon } from "lucide-react";
 import { useTranslation } from "react-i18next";
 import type { Schemas } from "@/api/client";
-import { devicesListQuery, vaultsListQuery } from "@/api/queries";
+import {
+  devicesListQuery,
+  lockoutsQuery,
+  unresolvedAlertsQuery,
+  vaultsListQuery,
+} from "@/api/queries";
 import { DevicePresence } from "@/components/device-presence";
 import { ErrorAlert } from "@/components/error-alert";
 import { EmptyState, LoadMore } from "@/components/list-parts";
+import { LockoutStatus } from "@/components/lockout";
 import { PageHeader } from "@/components/page-header";
+import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import {
   Select,
@@ -25,6 +32,9 @@ import {
   TableHeader,
   TableRow,
 } from "@/components/ui/table";
+import { deviceLockouts, leakedDevices } from "@/lib/security";
+import { useNow } from "@/lib/use-now";
+import { cn } from "@/lib/utils";
 import { useUsersBrief } from "./vaults";
 
 export type DeviceSearch = {
@@ -51,6 +61,9 @@ export function DeviceTable({
   showOwner: boolean;
 }) {
   const { t } = useTranslation();
+  const now = useNow();
+  const lockouts = useQuery(lockoutsQuery).data ?? [];
+  const leaked = leakedDevices(useQuery(unresolvedAlertsQuery).data?.items ?? []);
   return (
     <Table>
       <TableHeader>
@@ -64,7 +77,10 @@ export function DeviceTable({
       </TableHeader>
       <TableBody>
         {devices.map((device) => (
-          <TableRow key={device.id}>
+          <TableRow
+            key={device.id}
+            className={cn(leaked.has(device.id) && "bg-destructive/5 hover:bg-destructive/10")}
+          >
             <TableCell>
               <Link
                 to="/devices/$deviceId"
@@ -73,7 +89,19 @@ export function DeviceTable({
               >
                 {device.name}
               </Link>
+              {leaked.has(device.id) && (
+                <Badge variant="destructive" className="ml-2">
+                  {t("security.leakBadge")}
+                </Badge>
+              )}
               <div className="font-mono text-xs text-muted-foreground">{device.login}</div>
+              {deviceLockouts(lockouts, device.login, now)
+                .slice(0, 1)
+                .map((lockout) => (
+                  <div key={lockout.key}>
+                    <LockoutStatus lockout={lockout} now={now} />
+                  </div>
+                ))}
             </TableCell>
             {showVault && (
               <TableCell>

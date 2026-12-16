@@ -8,12 +8,15 @@ import { useTranslation } from "react-i18next";
 import { toast } from "sonner";
 import { z } from "zod";
 import { ApiError, api, call, type Schemas } from "@/api/client";
+import { lockoutsQuery, unresolvedAlertsQuery } from "@/api/queries";
 import { Confirm } from "@/components/confirm";
 import { ConnectionPanel } from "@/components/connection-panel";
 import { DevicePresence } from "@/components/device-presence";
 import { ErrorAlert } from "@/components/error-alert";
 import { HistoryLink } from "@/components/history-link";
+import { LiftLockout, LockoutStatus } from "@/components/lockout";
 import { PageHeader } from "@/components/page-header";
+import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import {
@@ -30,7 +33,9 @@ import { Separator } from "@/components/ui/separator";
 import { Skeleton } from "@/components/ui/skeleton";
 import { formatDateTime, formatRelative } from "@/lib/format";
 import { displayText } from "@/lib/rules";
+import { deviceLockouts, leakedDevices } from "@/lib/security";
 import { useAction } from "@/lib/use-action";
+import { useNow } from "@/lib/use-now";
 import { describeAgent } from "./account";
 
 type Device = Schemas["DeviceView"];
@@ -109,6 +114,9 @@ export function DeviceDetailPage({ deviceId }: { deviceId: string }) {
   const navigate = useNavigate();
   const query = useQuery(deviceQuery(deviceId));
   const [rotated, setRotated] = useState<Schemas["DeviceWithConnection"] | null>(null);
+  const now = useNow();
+  const lockouts = useQuery(lockoutsQuery).data ?? [];
+  const leaked = leakedDevices(useQuery(unresolvedAlertsQuery).data?.items ?? []);
   const path = { params: { path: { id: deviceId } } };
 
   const update = useAction({
@@ -129,7 +137,8 @@ export function DeviceDetailPage({ deviceId }: { deviceId: string }) {
   });
   const rotate = useAction({
     run: () => call(api.POST("/api/devices/{id}/rotate-token", path)),
-    invalidates: [["devices"]],
+    // Rotating resolves a "token may have leaked" alert.
+    invalidates: [["devices"], ["alerts"], ["overview"]],
     onSuccess: (result) => setRotated(result),
   });
   const remove = useAction({
@@ -195,6 +204,47 @@ export function DeviceDetailPage({ deviceId }: { deviceId: string }) {
       <div className="-mt-4">
         <DevicePresence device={device} />
       </div>
+      {leaked.has(device.id) && (
+        <Alert variant="destructive">
+          <AlertTitle>{t("security.leakTitle")}</AlertTitle>
+          <AlertDescription className="grid gap-3">
+            <p>{t("security.leakBody")}</p>
+            <div className="flex flex-wrap gap-2">
+              <Confirm
+                trigger={
+                  <Button size="sm" disabled={rotate.isPending}>
+                    {t("devices.rotate")}
+                  </Button>
+                }
+                title={t("devices.rotate")}
+                description={t("devices.rotateBody")}
+                action={t("devices.rotate")}
+                onConfirm={() => rotate.mutate(undefined)}
+              />
+              {device.status === "active" && (
+                <Button
+                  size="sm"
+                  variant="outline"
+                  disabled={update.isPending}
+                  onClick={() => update.mutate({ status: "disabled" })}
+                >
+                  {t("devices.disable")}
+                </Button>
+              )}
+            </div>
+          </AlertDescription>
+        </Alert>
+      )}
+      {deviceLockouts(lockouts, device.login, now).length > 0 && (
+        <ul className="grid gap-2 rounded-lg border p-4">
+          {deviceLockouts(lockouts, device.login, now).map((lockout) => (
+            <li key={lockout.key} className="flex flex-wrap items-center justify-between gap-2">
+              <LockoutStatus lockout={lockout} now={now} />
+              <LiftLockout lockout={lockout} />
+            </li>
+          ))}
+        </ul>
+      )}
       <Card>
         <CardContent>
           <dl className="grid grid-cols-2 gap-4 md:grid-cols-3">

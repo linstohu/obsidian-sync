@@ -150,3 +150,60 @@ export const adminsQuery = queryOptions({
   queryKey: ["admins"],
   queryFn: () => call(api.GET("/api/admins")),
 });
+
+/** Lockouts in force (docs/05 §4.6); `lockout.changed` refreshes them. */
+export const lockoutsQuery = queryOptions({
+  queryKey: ["lockouts"],
+  queryFn: () => call(api.GET("/api/security/lockouts")),
+});
+
+/** Unresolved alerts, acknowledged or not: devices are flagged from these. */
+export const unresolvedAlertsQuery = queryOptions({
+  queryKey: ["alerts", { open: true }],
+  queryFn: () => call(api.GET("/api/alerts", { params: { query: { open: true, limit: 200 } } })),
+});
+
+export const alertsListQuery = (view: "attention" | "all") =>
+  infiniteQueryOptions({
+    queryKey: ["alerts", "list", view],
+    queryFn: ({ pageParam }) =>
+      call(
+        api.GET("/api/alerts", {
+          params: {
+            query: {
+              limit: PAGE,
+              cursor: pageParam,
+              ...(view === "attention" ? { open: true, acked: false } : {}),
+            },
+          },
+        }),
+      ),
+    initialPageParam: undefined as string | undefined,
+    getNextPageParam: nextCursor,
+  });
+
+/** The latest administrator sign-ins, failures and sign-outs. */
+export const signInsQuery = queryOptions({
+  queryKey: ["audit", { signIns: true }],
+  queryFn: () =>
+    call(api.GET("/api/audit", { params: { query: { action: "auth.admin.", limit: 15 } } })),
+});
+
+/** The vault's most recent compaction, for the before/after sizes. */
+export const lastCompactionQuery = (vaultId: string) =>
+  queryOptions({
+    queryKey: ["audit", { compaction: vaultId }],
+    queryFn: () =>
+      call(
+        api.GET("/api/audit", {
+          params: {
+            query: {
+              action: "vault.compacted",
+              target_kind: "vault",
+              target_id: vaultId,
+              limit: 1,
+            },
+          },
+        }),
+      ),
+  });

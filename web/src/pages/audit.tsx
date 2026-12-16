@@ -31,6 +31,7 @@ export const CATEGORIES = [
   "sync",
   "lockout",
   "alert",
+  "storage_account",
 ] as const;
 const ACTORS = ["admin", "device", "system", "cli", "anonymous"] as const;
 const PERIODS = { "1d": 86_400_000, "7d": 7 * 86_400_000, "30d": 30 * 86_400_000 } as const;

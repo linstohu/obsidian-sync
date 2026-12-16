@@ -42,3 +42,18 @@ export function severityLabel(severity: string): string {
   const key = `severity.${severity}`;
   return i18n.exists(key) ? translate(key) : severity;
 }
+
+/** File sizes recorded in a `vault.compacted` audit entry. */
+export function compactionSizes(
+  detail: string | null | undefined,
+): { before: number; after: number } | null {
+  if (!detail) return null;
+  try {
+    const parsed = JSON.parse(detail) as Record<string, unknown>;
+    const before = parsed.file_size_before;
+    const after = parsed.file_size_after;
+    return typeof before === "number" && typeof after === "number" ? { before, after } : null;
+  } catch {
+    return null;
+  }
+}
