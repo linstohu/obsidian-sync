@@ -18,7 +18,8 @@ use rust_embed::RustEmbed;
 use super::error::ApiError;
 
 #[derive(RustEmbed)]
-#[folder = "$CARGO_MANIFEST_DIR/../../web/dist"]
+// Relative to this crate's Cargo.toml.
+#[folder = "../../web/dist"]
 #[allow_missing = true]
 struct Dist;
 
@@ -181,6 +182,18 @@ mod tests {
         assert_eq!(status, StatusCode::NOT_MODIFIED);
         assert!(body.is_empty());
         assert!(!headers.contains_key(header::CONTENT_TYPE));
+    }
+
+    /// `allow_missing` would hide a wrong folder path, so check that a
+    /// console built on disk is what gets embedded.
+    #[test]
+    fn embeds_the_built_console() {
+        let built =
+            std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../web/dist/index.html");
+        if built.exists() {
+            let index = embedded(INDEX).expect("web/dist/index.html is embedded");
+            assert_eq!(index.mime, "text/html");
+        }
     }
 
     #[tokio::test]

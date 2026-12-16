@@ -214,9 +214,16 @@ async fn planes_do_not_share_routes() {
     // The admin health endpoint does not exist on the sync plane...
     let on_sync = request(server.sync, &get("/healthz")).await;
     assert!(on_sync.starts_with("HTTP/1.1 401"), "{on_sync}");
-    // ...and CouchDB-style paths do not exist on the admin plane.
+    // ...and CouchDB-style paths are not forwarded by the admin plane: they
+    // get the console's index page (client-side routes) or, when the
+    // console is not built, a 404.
     let on_admin = request(server.admin, &get("/_all_dbs")).await;
-    assert!(on_admin.starts_with("HTTP/1.1 404"), "{on_admin}");
+    let lower = on_admin.to_ascii_lowercase();
+    assert!(
+        on_admin.starts_with("HTTP/1.1 404") || lower.contains("content-type: text/html"),
+        "{on_admin}"
+    );
+    assert!(!lower.contains("couchdb"), "{on_admin}");
     server.shutdown().await;
 }
 

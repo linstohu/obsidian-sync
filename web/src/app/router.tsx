@@ -1,36 +1,115 @@
-import { createRootRoute, createRoute, createRouter, Outlet } from "@tanstack/react-router";
+import type { QueryClient } from "@tanstack/react-query";
+import {
+  createRootRouteWithContext,
+  createRoute,
+  createRouter,
+  Outlet,
+  redirect,
+} from "@tanstack/react-router";
 import { useTranslation } from "react-i18next";
-import { LanguageSwitch } from "@/components/language-switch";
+import { onSessionError } from "@/api/client";
+import { ReauthProvider } from "@/auth/reauth";
+import { loadMe, meQuery } from "@/auth/session";
+import { Toaster } from "@/components/ui/sonner";
+import { TooltipProvider } from "@/components/ui/tooltip";
+import { AccountPage } from "@/pages/account";
+import { HomePage } from "@/pages/home";
+import { LoginPage, safeRedirect } from "@/pages/login";
+import { ForcedPasswordPage } from "@/pages/password";
+import { queryClient } from "./query";
+import { Shell } from "./shell";
 
 function Root() {
   return (
-    <div className="min-h-svh bg-background text-foreground">
-      <Outlet />
-    </div>
-  );
-}
-
-function Home() {
-  const { t } = useTranslation();
-  return (
-    <main className="mx-auto flex max-w-md flex-col gap-4 p-8">
-      <h1 className="font-heading text-2xl font-semibold">{t("app.name")}</h1>
-      <LanguageSwitch />
-    </main>
+    <TooltipProvider>
+      <ReauthProvider>
+        <Outlet />
+      </ReauthProvider>
+      <Toaster position="top-center" richColors />
+    </TooltipProvider>
   );
 }
 
 function NotFound() {
   const { t } = useTranslation();
-  return <main className="p-8 text-muted-foreground">{t("errors.not_found")}</main>;
+  return <p className="p-8 text-muted-foreground">{t("errors.not_found")}</p>;
 }
 
-const rootRoute = createRootRoute({ component: Root, notFoundComponent: NotFound });
-const homeRoute = createRoute({ getParentRoute: () => rootRoute, path: "/", component: Home });
+const rootRoute = createRootRouteWithContext<{ queryClient: QueryClient }>()({
+  component: Root,
+  notFoundComponent: NotFound,
+});
+
+const loginRoute = createRoute({
+  getParentRoute: () => rootRoute,
+  path: "/login",
+  validateSearch: (search: Record<string, unknown>): { redirect?: string } =>
+    typeof search.redirect === "string" ? { redirect: search.redirect } : {},
+  beforeLoad: async ({ context, search }) => {
+    const me = await loadMe(context.queryClient);
+    if (me)
+      throw redirect({ to: me.must_change_password ? "/password" : safeRedirect(search.redirect) });
+  },
+  component: function Login() {
+    return <LoginPage redirect={loginRoute.useSearch().redirect} />;
+  },
+});
+
+const passwordRoute = createRoute({
+  getParentRoute: () => rootRoute,
+  path: "/password",
+  beforeLoad: async ({ context }) => {
+    const me = await loadMe(context.queryClient);
+    if (!me) throw redirect({ to: "/login", search: {} });
+    if (!me.must_change_password) throw redirect({ to: "/" });
+  },
+  component: ForcedPasswordPage,
+});
+
+/** Everything behind a session; administrators with a generated password are sent to change it. */
+const appRoute = createRoute({
+  getParentRoute: () => rootRoute,
+  id: "app",
+  beforeLoad: async ({ context, location }) => {
+    const me = await loadMe(context.queryClient);
+    if (!me) throw redirect({ to: "/login", search: { redirect: location.href } });
+    if (me.must_change_password) throw redirect({ to: "/password" });
+  },
+  component: Shell,
+});
+
+const homeRoute = createRoute({ getParentRoute: () => appRoute, path: "/", component: HomePage });
+const accountRoute = createRoute({
+  getParentRoute: () => appRoute,
+  path: "/settings/account",
+  component: AccountPage,
+});
 
 export const router = createRouter({
-  routeTree: rootRoute.addChildren([homeRoute]),
+  routeTree: rootRoute.addChildren([
+    loginRoute,
+    passwordRoute,
+    appRoute.addChildren([homeRoute, accountRoute]),
+  ]),
+  context: { queryClient },
   defaultPreload: "intent",
+  defaultPreloadStaleTime: 0,
+});
+
+// A request outside the router's checks found the session gone or the
+// password change pending: go where the router would have sent us.
+onSessionError((error) => {
+  const here = router.state.location;
+  if (error.code === "unauthenticated") {
+    queryClient.clear();
+    queryClient.setQueryData(meQuery.queryKey, null);
+    if (here.pathname !== "/login") {
+      void router.navigate({ to: "/login", search: { redirect: here.href } });
+    }
+  } else if (error.code === "password_change_required" && here.pathname !== "/password") {
+    void queryClient.invalidateQueries({ queryKey: meQuery.queryKey });
+    void router.navigate({ to: "/password" });
+  }
 });
 
 declare module "@tanstack/react-router" {

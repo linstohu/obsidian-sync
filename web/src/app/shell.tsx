@@ -1,0 +1,163 @@
+import { useQuery, useQueryClient } from "@tanstack/react-query";
+import { Link, Outlet, useNavigate } from "@tanstack/react-router";
+import {
+  ChevronsUpDownIcon,
+  LanguagesIcon,
+  LayoutDashboardIcon,
+  LogOutIcon,
+  type LucideIcon,
+  UserCogIcon,
+} from "lucide-react";
+import { useTranslation } from "react-i18next";
+import { logout, meQuery } from "@/auth/session";
+import {
+  DropdownMenu,
+  DropdownMenuContent,
+  DropdownMenuItem,
+  DropdownMenuLabel,
+  DropdownMenuRadioGroup,
+  DropdownMenuRadioItem,
+  DropdownMenuSeparator,
+  DropdownMenuSub,
+  DropdownMenuSubContent,
+  DropdownMenuSubTrigger,
+  DropdownMenuTrigger,
+} from "@/components/ui/dropdown-menu";
+import {
+  Sidebar,
+  SidebarContent,
+  SidebarFooter,
+  SidebarGroup,
+  SidebarGroupContent,
+  SidebarGroupLabel,
+  SidebarHeader,
+  SidebarInset,
+  SidebarMenu,
+  SidebarMenuButton,
+  SidebarMenuItem,
+  SidebarProvider,
+  SidebarTrigger,
+} from "@/components/ui/sidebar";
+import { setLanguage } from "@/i18n";
+import { LANGUAGES, type Language } from "@/i18n/resources";
+
+type NavItem = { to: "/" | "/settings/account"; label: string; icon: LucideIcon };
+
+function NavGroup({ label, items }: { label?: string; items: NavItem[] }) {
+  return (
+    <SidebarGroup>
+      {label && <SidebarGroupLabel>{label}</SidebarGroupLabel>}
+      <SidebarGroupContent>
+        <SidebarMenu>
+          {items.map((item) => (
+            <SidebarMenuItem key={item.to}>
+              <Link to={item.to} activeOptions={{ exact: item.to === "/" }}>
+                {({ isActive }) => (
+                  <SidebarMenuButton isActive={isActive} tooltip={item.label}>
+                    <item.icon />
+                    <span>{item.label}</span>
+                  </SidebarMenuButton>
+                )}
+              </Link>
+            </SidebarMenuItem>
+          ))}
+        </SidebarMenu>
+      </SidebarGroupContent>
+    </SidebarGroup>
+  );
+}
+
+function AccountMenu() {
+  const { t, i18n } = useTranslation();
+  const queryClient = useQueryClient();
+  const navigate = useNavigate();
+  const me = useQuery(meQuery).data;
+  return (
+    <DropdownMenu>
+      <DropdownMenuTrigger asChild>
+        <SidebarMenuButton size="lg" aria-label={t("nav.menu")}>
+          <div className="flex size-8 items-center justify-center rounded-md bg-sidebar-primary text-sm font-semibold text-sidebar-primary-foreground uppercase">
+            {me?.username.slice(0, 1)}
+          </div>
+          <span className="truncate font-medium">{me?.username}</span>
+          <ChevronsUpDownIcon className="ml-auto" />
+        </SidebarMenuButton>
+      </DropdownMenuTrigger>
+      <DropdownMenuContent side="top" align="start" className="w-56">
+        <DropdownMenuLabel>{me?.username}</DropdownMenuLabel>
+        <DropdownMenuSeparator />
+        <DropdownMenuItem asChild>
+          <Link to="/settings/account">
+            <UserCogIcon />
+            {t("nav.account")}
+          </Link>
+        </DropdownMenuItem>
+        <DropdownMenuSub>
+          <DropdownMenuSubTrigger>
+            <LanguagesIcon />
+            {t("language.label")}
+          </DropdownMenuSubTrigger>
+          <DropdownMenuSubContent>
+            <DropdownMenuRadioGroup
+              value={i18n.language}
+              onValueChange={(value) => setLanguage(value as Language)}
+            >
+              {LANGUAGES.map((language) => (
+                <DropdownMenuRadioItem key={language} value={language}>
+                  {t(`language.${language}`)}
+                </DropdownMenuRadioItem>
+              ))}
+            </DropdownMenuRadioGroup>
+          </DropdownMenuSubContent>
+        </DropdownMenuSub>
+        <DropdownMenuSeparator />
+        <DropdownMenuItem
+          onSelect={async () => {
+            await logout(queryClient).catch(() => undefined);
+            await navigate({ to: "/login", search: {} });
+          }}
+        >
+          <LogOutIcon />
+          {t("nav.signOut")}
+        </DropdownMenuItem>
+      </DropdownMenuContent>
+    </DropdownMenu>
+  );
+}
+
+export function Shell() {
+  const { t } = useTranslation();
+  return (
+    <SidebarProvider>
+      <Sidebar collapsible="icon">
+        <SidebarHeader>
+          <div className="flex h-8 items-center gap-2 px-2 font-heading text-lg font-semibold group-data-[collapsible=icon]:hidden">
+            {t("app.name")}
+          </div>
+        </SidebarHeader>
+        <SidebarContent>
+          <NavGroup items={[{ to: "/", label: t("nav.overview"), icon: LayoutDashboardIcon }]} />
+          <NavGroup
+            label={t("nav.settings")}
+            items={[{ to: "/settings/account", label: t("nav.account"), icon: UserCogIcon }]}
+          />
+        </SidebarContent>
+        <SidebarFooter>
+          <SidebarMenu>
+            <SidebarMenuItem>
+              <AccountMenu />
+            </SidebarMenuItem>
+          </SidebarMenu>
+        </SidebarFooter>
+      </Sidebar>
+      <SidebarInset>
+        <header className="flex h-12 items-center gap-2 border-b px-4">
+          <SidebarTrigger aria-label={t("nav.toggle")} />
+        </header>
+        <div className="mx-auto w-full max-w-6xl p-4 md:p-8">
+          <Outlet />
+        </div>
+      </SidebarInset>
+    </SidebarProvider>
+  );
+}

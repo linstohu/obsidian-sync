@@ -41,6 +41,7 @@ export function onSessionError(listener: Listener): () => void {
 }
 
 const SESSION_CODES = new Set(["unauthenticated", "password_change_required"]);
+const SELF_HANDLED = new Set(["/api/auth/login", "/api/auth/me"]);
 
 async function toApiError(response: Response): Promise<ApiError> {
   const retry = Number(response.headers.get("retry-after"));
@@ -65,8 +66,9 @@ const errors: Middleware = {
   async onResponse({ response, request }) {
     if (response.ok) return undefined;
     const error = await toApiError(response);
-    // The login form handles its own failures.
-    if (SESSION_CODES.has(error.code) && !request.url.endsWith("/api/auth/login")) {
+    // The login form and the session check handle their own failures.
+    const path = new URL(request.url).pathname;
+    if (SESSION_CODES.has(error.code) && !SELF_HANDLED.has(path)) {
       for (const listener of listeners) listener(error);
     }
     throw error;
