@@ -17,7 +17,15 @@ export const meQuery = queryOptions({
   staleTime: 60_000,
 });
 
+/**
+ * The session for route guards. Cached, except after an invalidation:
+ * `ensureQueryData` would still hand out the old value, e.g. one that says
+ * the password must be changed right after it was.
+ */
 export function loadMe(queryClient: QueryClient): Promise<Me | null> {
+  if (queryClient.getQueryState(meQuery.queryKey)?.isInvalidated) {
+    return queryClient.fetchQuery(meQuery);
+  }
   return queryClient.ensureQueryData(meQuery);
 }
 

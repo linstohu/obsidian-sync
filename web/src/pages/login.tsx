@@ -61,7 +61,9 @@ export function LoginPage({ redirect }: { redirect: string | undefined }) {
     <div className="flex min-h-svh flex-col items-center justify-center gap-6 bg-muted/40 p-6">
       <Card className="w-full max-w-sm">
         <CardHeader>
-          <CardTitle className="text-xl">{t("auth.title")}</CardTitle>
+          <CardTitle role="heading" aria-level={1} className="text-xl">
+            {t("auth.title")}
+          </CardTitle>
           <CardDescription>{t("auth.subtitle")}</CardDescription>
         </CardHeader>
         <CardContent>

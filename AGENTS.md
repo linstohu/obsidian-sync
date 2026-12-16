@@ -58,6 +58,8 @@ cargo run -p obsync -- serve --config deploy/config.example.toml   # 本地运�
 pnpm install && pnpm build    # 构建到 web/dist，之后重新构建 obsync 即可内嵌
 pnpm dev                      # 开发服务器，/api 代理到 OBSYNC_ADMIN_URL（默认 http://127.0.0.1:8081）
 pnpm check                    # API 类型是否最新、tsc、Biome、Vitest
+# 控制台浏览器测试（需要真实 CouchDB 与 Playwright 的 Chromium；会占用 127.0.0.1:18082/18083）：
+OBSYNC_TEST_COUCHDB_URL=http://admin:devpass@127.0.0.1:15984 pnpm e2e   # 首次需 pnpm exec playwright install chromium
 cargo run -p obsync -- openapi > web/openapi.json && (cd web && pnpm gen:api)   # 管理 API 变更后
 ```
 

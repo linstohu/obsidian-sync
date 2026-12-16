@@ -8,7 +8,8 @@
     "gen:api": "node scripts/gen-api.mjs",
     "check": "node scripts/gen-api.mjs --check && tsc && biome check . && vitest run",
     "fix": "biome check --write .",
-    "test": "vitest run"
+    "test": "vitest run",
+    "e2e": "pnpm build && playwright test"
   },
   "packageManager": "pnpm@12.29.0",
   "dependencies": {

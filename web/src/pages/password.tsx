@@ -16,7 +16,9 @@ export function ForcedPasswordPage() {
     <div className="flex min-h-svh flex-col items-center justify-center gap-6 bg-muted/40 p-6">
       <Card className="w-full max-w-md">
         <CardHeader>
-          <CardTitle className="text-xl">{t("password.forcedTitle")}</CardTitle>
+          <CardTitle role="heading" aria-level={1} className="text-xl">
+            {t("password.forcedTitle")}
+          </CardTitle>
           <CardDescription>{t("password.forcedBody")}</CardDescription>
         </CardHeader>
         <CardContent>
