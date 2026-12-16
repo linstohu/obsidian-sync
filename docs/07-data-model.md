@@ -1,6 +1,11 @@
 # 07 · 数据模型
 
+> **这篇讲什么**：obsync 的数据分别存在哪里，控制存储有哪些表和字段，告警和审计记录些什么。
+> **谁该读**：改动存储层或迁移的人；需要直接查询控制存储排障的人；想知道审计里有哪些动作的人。
+
 ## 1. 存放位置
+
+**一句话**：需要长期保存的都在控制存储（一个 SQLite 文件）里；锁定、限流这类安全计数只在内存中，重启就清零；笔记本身只在 CouchDB 里。
 
 | 数据 | 位置 | 生命周期 |
 |---|---|---|
@@ -12,6 +17,21 @@
 ID 使用 UUIDv7 文本；时间使用 UTC 毫秒时间戳。所有表都是 SQLite `STRICT` 表，列类型被严格检查；外键约束在每个连接上开启。迁移记录保存在 sqlx 的 `_sqlx_migrations` 表中，实际 DDL 以 `crates/obsync/migrations/` 为准。
 
 ## 2. 表结构
+
+先看各表之间的关系，再看具体字段：
+
+```
+users ──1:N── vaults ──1:N── storage_accounts
+                 │                  │
+                 └──1:N── devices ──┘   （每台设备使用本仓库的一个存储账号）
+
+admins ──1:N── admin_sessions
+       └─1:N── admin_known_ips
+
+meta · alerts · audit_events   （独立的表）
+```
+
+字段说明写在 SQL 注释里。实际建表语句以 `crates/obsync/migrations/` 为准：
 
 ```sql
 -- 元数据
@@ -149,6 +169,8 @@ CREATE INDEX audit_target ON audit_events(target_kind, target_id, ts);
 
 ## 3. 告警类型
 
+告警表示“需要管理员关注的情况”。大多数告警在条件消失后自动解决，不需要手动处理；管理员也可以手动确认，表示“已知悉”。
+
 | kind | 级别 | 触发 | 自动解决 |
 |---|---|---|---|
 | `couchdb_unavailable` | critical | CouchDB 连续不可达 | 恢复后 |
@@ -162,9 +184,28 @@ CREATE INDEX audit_target ON audit_events(target_kind, target_id, ts);
 
 ## 4. 审计动作
 
-`auth.admin.login`、`auth.admin.login_failed`（`detail.stage` 为 `login`、`reauth` 或 `password_change`；用户名只在格式合法时记录）、`auth.admin.logout`、`auth.admin.session_revoked`、`auth.admin.password_changed`、`auth.admin.password_reset`（命令行重置）、`auth.device.failed`（按 login + IP + 原因每 30 秒聚合；login 只在格式合法时记录）、`lockout.set`、`lockout.cleared`、`alert.acked`、`admin.created`、`admin.deleted`、`user.created`、`user.updated`、`user.deleted`、`vault.created`、`vault.updated`（改名）、`vault.state_changed`、`vault.delete_requested`、`vault.compacted`、`vault.reset`（管理员、命令行或设备发起；设备只能重置没有数据的仓库）、`vault.reset_refused`（设备试图重置有数据的仓库）、`vault.deleted`、`storage_account.rotated`、`device.created`、`device.updated`、`device.token_rotated`、`device.deleted`、`device.first_seen`、`sync.forbidden`（按设备 + 路由类别每 30 秒聚合）、`system.started`、`system.config_warning`。
+审计记录“谁在什么时候对什么做了什么”，只追加不修改。`action` 字段的全部取值按对象分组如下：
+
+| 分组 | 动作 | 说明 |
+|---|---|---|
+| 管理员登录 | `auth.admin.login`、`auth.admin.logout`、`auth.admin.session_revoked` | |
+| | `auth.admin.login_failed` | `detail.stage` 为 `login`、`reauth` 或 `password_change`；用户名只在格式合法时记录 |
+| | `auth.admin.password_changed`、`auth.admin.password_reset` | 后者为命令行重置 |
+| 设备认证 | `auth.device.failed` | 按 login + IP + 原因每 30 秒聚合；login 只在格式合法时记录 |
+| 安全 | `lockout.set`、`lockout.cleared`、`alert.acked` | |
+| 管理员 | `admin.created`、`admin.deleted` | |
+| 用户 | `user.created`、`user.updated`、`user.deleted` | |
+| 仓库 | `vault.created`、`vault.updated`（改名）、`vault.state_changed`、`vault.delete_requested`、`vault.compacted`、`vault.deleted` | |
+| | `vault.reset` | 管理员、命令行或设备发起；设备只能重置没有数据的仓库 |
+| | `vault.reset_refused` | 设备试图重置有数据的仓库 |
+| 存储账号 | `storage_account.rotated` | |
+| 设备 | `device.created`、`device.updated`、`device.token_rotated`、`device.deleted`、`device.first_seen` | |
+| 同步 | `sync.forbidden` | 按设备 + 路由类别每 30 秒聚合 |
+| 系统 | `system.started`、`system.config_warning` | |
 
 ## 5. 约束
+
+数据库约束之外，由代码保证的规则：
 
 - 设备的存储账号必须属于同一仓库，由领域层校验。
 - 认证通过条件：设备 `active` ∧ 仓库 `ready` ∧ 用户 `active`。

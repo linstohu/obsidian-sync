@@ -1,9 +1,14 @@
 # 10 · 常见问题（FAQ）
 
-部署 obsync、在 Obsidian 中配置 Self-hosted LiveSync 时的常见问题。服务端：Linux + Docker；客户端：Obsidian macOS 桌面版与 iOS。
+> **这篇讲什么**：部署 obsync、在 Obsidian 中配置 Self-hosted LiveSync 时的常见问题和处理方法。
+> **怎么用**：先在下面的“按现象查找”里找到你看到的情况，直接跳到对应小节。
+>
+> 测试环境：服务端 Linux + Docker；客户端 Obsidian macOS 桌面版与 iOS。
+
+**阅读前须知**：
 
 - LiveSync 的界面文字随版本变化较大。下文给出英文界面中常见的按钮名，找不到时按含义寻找。
-- `<域名>`、`<login>`、`<token>`、`<数据库名>` 是占位符，换成 `obsync device create` 输出的值。**不要把 token 贴到聊天、工单或截图中**；泄露后按 §2.3 轮换。
+- `<域名>`、`<login>`、`<token>`、`<数据库名>` 是占位符，换成添加设备时（控制台或 `obsync device create`）显示的连接信息。**不要把 token 贴到聊天、工单或截图中**；泄露后按 §2.3 轮换。
 - 服务端命令在仓库目录（含 `deploy/compose.yaml`）中执行，并使用以下简写：
 
   ```sh
@@ -11,7 +16,28 @@
   alias obsync='docker compose -f deploy/compose.yaml exec obsync obsync'
   ```
 
-目录：
+## 按现象查找
+
+| 我看到…… | 去看 |
+|---|---|
+| 容器反复重启，日志有 `CouchDB did not become ready` | §1.2（macOS）、§1.5（`dns error`） |
+| 浏览器打开同步地址，显示 `{"error":"unauthorized",...}` | §1.6 |
+| 控制台打不开（无法连接） | §1.7 |
+| 控制台登录页能打开，但登录失败 | §1.7 |
+| 不知道 `sync.public_url` 填什么 | §1.3 |
+| 找不到初始管理员密码 | §1.4 |
+| LiveSync 报 `No replicator has been activated` | §4.2 |
+| 初始化后修改没有上传 | §4.3 |
+| 覆盖服务器报 403 `This vault already holds data` | §4.4 |
+| 顶部红框 `Network Error: Failed to fetch` | §6.1 |
+| 弹出 `the request may have failed ... 403` | §6.2 |
+| “检查数据库配置”失败 | §3.4 |
+| `doc_count` 一直在涨 | §6.3 |
+| token 泄露了 | §2.3 |
+
+都对不上时，用 §7 的命令收集日志。
+
+## 目录
 
 1. [部署与运行](#1-部署与运行)
 2. [用户、仓库与设备](#2-用户仓库与设备)
@@ -62,13 +88,36 @@ Erlang 发现系统单调时钟倒退时会立即中止，这项检查无法关�
 
 obsync 日志反复出现 `CouchDB did not become ready` 与 `dns error: failed to lookup address information`：重建后的 obsync 容器解析不了 `couchdb`。执行 `dc down`（不要加 `-v`）再 `dc up -d`，数据全部保留。以后更新时一律整体重建，见 [08 §6.1](08-deployment-operations.md)。
 
+### 1.6 浏览器打开同步地址，显示 `{"error":"unauthorized","reason":"Name or password is incorrect."}`
+
+正常，说明 obsync 在运行、请求也到达了同步面。同步地址是给 LiveSync 用的，浏览器访问时没有带设备凭据，所以返回 401（见 [03 §4.3](03-security.md)）。要验证凭据是否可用，用 §7.4 的命令。
+
+### 1.7 控制台打不开，或登录页能打开但登录失败
+
+先在服务器上执行 §7.1 和下面的命令，确认 obsync 本身在运行：
+
+```sh
+curl -s -o /dev/null -w 'admin %{http_code}\n' http://127.0.0.1:8081/
+```
+
+| 现象 | 原因 | 处理 |
+|---|---|---|
+| 上面的命令返回 `000` | obsync 没有在监听 | 看 `dc logs obsync` 的最后几行，常见是 §1.5 |
+| 本机能打开，其他机器“无法连接” | 来源地址不在 `admin.allowed_cidrs`，或 8081 只发布在本机回环地址 | 按 [08 §3.2](08-deployment-operations.md) 观察来源地址后调整；8081 的发布方式见 [08 §6.1](08-deployment-operations.md) |
+| 登录页能打开，点登录返回 `403` | `admin.public_url` 与浏览器地址栏的地址不一致 | 改成地址栏中的地址，或在 `private` 模式下删掉这一项，然后 `dc restart obsync` |
+| 返回 `421` | `public` 模式下请求没有经过可信的 HTTPS 代理 | 检查 `admin.trusted_proxies` 与代理的 `X-Forwarded-Proto` |
+
 ---
 
 ## 2. 用户、仓库与设备
 
+关系是：用户拥有仓库，每个仓库下可以有多台设备，每台设备有自己的凭据（见 [01 §6](01-overview.md)）。
+
 ### 2.1 怎么创建？
 
-管理控制台完成前使用命令行：
+**推荐用控制台**：登录后按概览页的“开始使用”清单，创建仓库 → 添加设备。添加设备时会显示连接信息和二维码，手机可以直接扫码导入（§3.2）。
+
+也可以用命令行（适合脚本或排障）：
 
 ```sh
 obsync user create alice
@@ -85,6 +134,8 @@ obsync vault list        # STATE 为 ready 后即可同步
 
 ### 2.3 token 丢失或泄露
 
+在控制台的设备详情中点“轮换令牌”，或者用命令行：
+
 ```sh
 obsync device rotate-token <login>
 ```
@@ -94,6 +145,8 @@ obsync device rotate-token <login>
 ---
 
 ## 3. 配置 LiveSync
+
+在 Obsidian 里安装插件并填入连接信息。第一次接入建议先用测试 vault 走一遍。
 
 ### 3.1 准备
 
@@ -140,6 +193,8 @@ obsync device rotate-token <login>
 
 ## 4. 第一台设备
 
+**第一台设备负责把笔记上传到服务器**（覆盖服务器），之后的设备都从服务器拉取。顺序不能反。
+
 ### 4.1 初始化服务器
 
 保存连接后状态为 `uninitialized`。第一台设备需要用本机文件初始化服务器：
@@ -185,6 +240,8 @@ obsync device rotate-token <login>
 
 ## 5. 其他设备与 iOS
 
+第一台设备同步成功后，再添加其他设备。
+
 ### 5.1 添加设备
 
 1. 为它单独创建凭据（§2.1）。
@@ -216,6 +273,8 @@ obsync device rotate-token <login>
 ---
 
 ## 6. 同步中的现象
+
+同步已经能用，但看到某些提示或数字不确定是否正常时查这里。大部分是预期行为。
 
 ### 6.1 顶部红框：`Network Error: Failed to fetch ... Failed to initialise the encryption key, preventing replication.`
 
@@ -259,6 +318,8 @@ Obsidian 找不到上次的 vault 文件夹，与 LiveSync 无关：
 ---
 
 ## 7. 排障命令
+
+在服务器上执行，用于确认 obsync 状态和设备请求情况。命令中的 `dc`、`obsync` 是本页开头定义的简写。
 
 ### 7.1 服务状态与启动日志
 

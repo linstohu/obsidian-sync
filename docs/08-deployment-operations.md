@@ -1,36 +1,50 @@
 # 08 · 部署与运维
 
+> **这篇讲什么**：怎么把 obsync 部署起来、怎么配置、怎么更新和备份。
+> **谁该读**：部署者。第一次部署按 §2.3 一步步做即可，其他小节需要时再查。
+> **遇到问题**：先按现象查 [10 · 常见问题](10-faq.md)。
+
+**第一次部署的最短路径**：
+
+1. 读 §1，确定设备和浏览器从哪里访问 obsync。
+2. 按 §2.3 从源码构建并启动，大约 20 分钟。
+3. 用控制台添加设备，在 LiveSync 里填入连接信息（[10 §3–§5](10-faq.md)）。
+
 ## 1. 网络约定
 
-obsync 只监听 HTTP。TLS、域名、反向代理、VPN 由部署者提供；产品只规定以下约定，并由 `obsync doctor` 尽可能检查。
+**一句话**：obsync 只说 HTTP，HTTPS、域名、反向代理、VPN 都由你自己提供。你只需要保证三个端口的可达范围符合下表。
 
-| 端口 | 用途 | 部署者需要保证 |
+| 端口 | 用途 | 你需要保证 |
 |---|---|---|
-| 8080 | 同步面 | 设备可以访问；对外开放时在前面提供 TLS |
-| 8081 | 管理面 | 与 `admin.access` 一致：`private` 时只让指定网络访问；`public` 时通过 TLS 代理对外开放 |
+| 8080 | 同步面（LiveSync 设备连这里） | 设备可以访问；对外开放时在前面提供 TLS |
+| 8081 | 管理面（浏览器打开控制台） | 与 `admin.access` 一致：`private` 时只让指定网络访问；`public` 时通过 TLS 代理对外开放 |
 | 5984 | CouchDB | **不映射到宿主机，不对任何网络开放**，只在容器内部网络中可达 |
+
+> 移动端（iOS / Android）的 LiveSync 只能连接 HTTPS。只要有手机要同步，8080 前面就必须有 HTTPS 反向代理。
 
 ### 1.1 常见部署方式
 
-**云主机，管理入口不公开**
+找到和你最接近的一种，照着填配置。三种方式的区别只在于管理入口（8081）怎么开放。
+
+**A. 云主机，管理入口不公开**（推荐：控制台只能通过 SSH 隧道打开）
 
 ```
-互联网 ──443──▶ 部署者的 TLS 代理 ──▶ obsync:8080
+互联网 ──443──▶ 你的 TLS 代理 ──▶ obsync:8080
 管理员 ──ssh -L 8081:127.0.0.1:8081──▶ obsync:8081（只绑定 127.0.0.1）
 admin.access = "private"，allowed_cidrs = ["127.0.0.1/32", "172.31.253.1/32"]
 ```
 
-使用参考 compose 时，发布在宿主机 `127.0.0.1:8081` 上的连接由 Docker 转发，obsync 看到的来源是 compose 网络的网关 `172.31.253.1`，因此要把它加入 `allowed_cidrs`；否则连接会被直接关闭，浏览器只显示无法连接。8081 只绑定宿主机的 127.0.0.1，加入网关地址不会让外部可达（8081 发布到所有网卡时不再成立，见 §3.2）。直接在宿主机上运行 obsync（不经 Docker）时只需要 `127.0.0.1/32`。
+为什么要写 `172.31.253.1`：使用参考 compose 时，连到宿主机 `127.0.0.1:8081` 的请求由 Docker 转发进容器，obsync 看到的来源是 compose 网络的网关 `172.31.253.1`，而不是 `127.0.0.1`。不加它，连接会被直接关闭，浏览器只显示“无法连接”。8081 只绑定宿主机的 127.0.0.1，所以加入网关地址不会让外部可达（8081 发布到所有网卡时不再成立，见 §3.2）。直接在宿主机上运行 obsync（不经 Docker）时只需要 `127.0.0.1/32`。
 
-**云主机，管理入口公开**
+**B. 云主机，管理入口公开**（从任何网络都能打开控制台，只靠管理员密码保护）
 
 ```
-互联网 ──443──▶ 部署者的 TLS 代理 ──┬─ sync.example.com  ──▶ obsync:8080
-                                   └─ admin.example.com ──▶ obsync:8081
+互联网 ──443──▶ 你的 TLS 代理 ──┬─ sync.example.com  ──▶ obsync:8080
+                               └─ admin.example.com ──▶ obsync:8081
 admin.access = "public"，public_url = "https://admin.example.com"，trusted_proxies = [代理地址]
 ```
 
-**家庭服务器 / 内网**
+**C. 家庭服务器 / 内网**（局域网里的设备直接访问）
 
 ```
 局域网设备 ──▶ obsync:8080
@@ -38,21 +52,32 @@ admin.access = "public"，public_url = "https://admin.example.com"，trusted_pro
 admin.access = "private"，allowed_cidrs = ["192.168.1.0/24"]
 ```
 
+方式 C 下，8081 需要发布到局域网网卡上，做法见 §6.1 的“本地修改 compose”。经 VPN 或组网工具访问也属于 C，`allowed_cidrs` 填 VPN 分配给设备的网段。
+
 ## 2. 安装
 
-部署者只需要决定两件事：**设备访问同步服务的地址**和**管理入口的开放方式**。其余机密全部在首次启动时自动生成。
+部署者只需要决定两件事：
 
-```
-$ mkdir obsync && cd obsync
-$ curl -fsSLO https://<发布地址>/compose.yaml
-$ curl -fsSLO https://<发布地址>/config.toml     # 修改 sync.public_url 与 admin.access
-$ docker compose up -d
-$ docker compose logs obsync                    # 首次启动时显示一次初始管理员密码
-```
+1. **设备访问同步服务的地址**：写进 `sync.public_url`，见 [10 §1.3](10-faq.md)。
+2. **管理入口的开放方式**：写进 `admin.access`，见 §1.1。
 
-也可以用 `obsync init` 交互式生成 `config.toml` 与 `compose.yaml`（只生成配置，不生成机密）。
+其余机密（CouchDB 管理员密码、主密钥、初始管理员密码）全部在首次启动时自动生成。
+
+> **当前状态**：镜像尚未发布，请按 **§2.3 从源码部署**。下面是镜像发布后的预期方式，供参考：
+>
+> ```
+> $ mkdir obsync && cd obsync
+> $ curl -fsSLO https://<发布地址>/compose.yaml
+> $ curl -fsSLO https://<发布地址>/config.toml     # 修改 sync.public_url 与 admin.access
+> $ docker compose up -d
+> $ docker compose logs obsync                    # 首次启动时显示一次初始管理员密码
+> ```
+>
+> 届时也可以用 `obsync init` 交互式生成 `config.toml` 与 `compose.yaml`（只生成配置，不生成机密；M5 实现）。
 
 ### 2.1 首次启动时自动生成的内容
+
+**一句话**：第一次启动时，obsync 会自动生成下面三样东西，你不需要事先准备。它们都存放在数据卷里，之后的启动直接读取。
 
 | 内容 | 默认位置 | 规则 |
 |---|---|---|
@@ -62,24 +87,27 @@ $ docker compose logs obsync                    # 首次启动时显示一次初
 
 生成的文件权限为 `0600`，所在目录为 `0700`；生成是排他的（`O_EXCL`），并发启动不会互相覆盖。
 
+> **主密钥丢了会怎样**：已有的存储账号密码无法解密，obsync 拒绝启动。所以备份数据时一定要连主密钥一起备份（§7）。
+
 **初始管理员**：
 
 - 用户名取 `OBSYNC_ADMIN_USERNAME`，默认 `admin`。
 - 部署者设定了 `OBSYNC_ADMIN_PASSWORD` 或 `OBSYNC_ADMIN_PASSWORD_FILE`（二者只能设其一）：按密码策略检查后使用，不满足策略则拒绝启动。
-- 没有设定：生成一个 20 位的易输入密码（如 `k7m2q-x9tfa-3hwze-p4nrb`，约 99 bit 熵），**只在首次启动时向标准错误输出显示一次**（不经过结构化日志），并要求首次登录时修改。
+- 没有设定：生成一个 20 位的易输入密码（如 `k7m2q-x9tfa-3hwze-p4nrb`，约 99 bit 熵），**只在首次启动时向标准错误输出显示一次**（不经过结构化日志），并要求首次登录时修改。用 `docker compose logs obsync` 查看。
 - 已经存在管理员时，上述环境变量被忽略并告警，建议从环境中移除。
 
 主密钥和 CouchDB 管理员密码也可以由部署者预先放置（例如指向 `/run/secrets/...`），此时 obsync 只读取不生成。主密钥文件的格式是 32 字节的标准 Base64（可用 `openssl rand -base64 32` 生成）。
 
 ### 2.2 参考 `compose.yaml`
 
-参考部署在仓库的 `deploy/compose.yaml`，要点：
+参考部署是仓库里的 `deploy/compose.yaml`。一般不需要修改它；需要调整时用 override 文件（§6.1）。它做了这些事：
 
-- 两个服务：`obsync`（镜像由仓库根目录的 `Dockerfile` 构建）与官方 `couchdb:3.5`。
-- CouchDB **不发布任何端口**，只在 `backend` 网络上被 obsync 访问。
-- obsync 必须先于 CouchDB 启动：它负责生成 CouchDB 管理员密码；CouchDB 容器用 `sh -c` 等待共享卷中的密码文件出现，再交给官方入口脚本（`tini -- /docker-entrypoint.sh`）完成初始化。obsync 在连接 CouchDB 时最多等待 120 秒。
-- 三个命名卷：`obsync-data`（控制存储与主密钥）、`obsync-secrets`（与 CouchDB 共享，CouchDB 只读挂载）、`couchdb-data`。
-- 同步面 `8080` 对外发布；管理面 `8081` 只发布到本机回环地址。
+- **两个服务**：`obsync`（镜像由仓库根目录的 `Dockerfile` 构建）与官方 `couchdb:3.5`。
+- **CouchDB 不发布任何端口**，只在 `backend` 网络上被 obsync 访问。
+- **启动顺序**：obsync 必须先于 CouchDB 启动，因为它负责生成 CouchDB 管理员密码。CouchDB 容器用 `sh -c` 等待共享卷中的密码文件出现，再交给官方入口脚本（`tini -- /docker-entrypoint.sh`）完成初始化。obsync 在连接 CouchDB 时最多等待 120 秒，在此之前不监听任何端口。
+- **三个命名卷**：`obsync-data`（控制存储与主密钥）、`obsync-secrets`（与 CouchDB 共享，CouchDB 只读挂载）、`couchdb-data`（笔记数据）。
+- **端口**：同步面 `8080` 对外发布；管理面 `8081` 只发布到本机回环地址。
+- **固定网段**：`backend` 网络固定为 `172.31.253.0/24`，网关 `172.31.253.1`，这样 `allowed_cidrs` 才能事先写好（§1.1）。
 
 obsync 镜像基于 distroless（无 shell），以 uid 65532 运行；`/data` 与 `/secrets` 在镜像中预建为该用户所有、权限 `0700`，命名卷首次创建时继承。CouchDB 容器的入口脚本以 root 读取密码文件后再降权运行。
 
@@ -87,65 +115,92 @@ obsync 镜像基于 distroless（无 shell），以 uid 65532 运行；`/data` �
 
 ### 2.3 从源码部署（镜像发布之前）
 
-在镜像发布之前，用仓库中的 `Dockerfile` 与 `deploy/compose.yaml` 在部署机器上构建。需要 Docker（Engine 24 及以上，含 Compose v2）与 git；机器至少 2 GB 可用内存。
+**准备**：Docker（Engine 24 及以上，含 Compose v2）与 git；机器至少 2 GB 可用内存。以下命令都在仓库根目录执行。
 
-1. 获取代码：
+**第 1 步 · 获取代码**
 
-   ```sh
-   git clone https://github.com/linstohu/obsidian-sync.git
-   cd obsidian-sync
-   ```
+```sh
+git clone https://github.com/linstohu/obsidian-sync.git
+cd obsidian-sync
+```
 
-2. 生成配置，并把 `sync.public_url` 改为**设备访问同步服务的地址**。设备与服务端不在同一台机器时，填服务端的局域网 IP 或域名，不能填 `localhost`。下面的 `sed -i.bak` 在 Linux 与 macOS 上通用：
+**第 2 步 · 生成配置**
 
-   ```sh
-   cp deploy/config.example.toml deploy/config.toml
-   sed -i.bak 's#^public_url = "https://sync.example.com"#public_url = "http://192.168.1.10:8080"#' deploy/config.toml
-   sed -i.bak 's#^format = "json".*#format = "pretty"#' deploy/config.toml   # 可选：日志改为便于阅读的格式
-   rm deploy/config.toml.bak
-   grep -E '^(public_url|access|allowed_cidrs|format)' deploy/config.toml
-   ```
+复制示例配置，把 `sync.public_url` 改成**设备访问同步服务的地址**。设备与服务端不在同一台机器时，填服务端的局域网 IP 或域名，不能填 `localhost`。下面的 `sed -i.bak` 在 Linux 与 macOS 上通用：
 
-   管理入口默认 `access = "private"`，只有 `allowed_cidrs` 中的地址能访问；compose 也只把 `8081` 发布到本机回环地址。经 Docker 发布的端口，连接到达容器时的来源地址是 compose 网络的网关而不是 `127.0.0.1`，所以参考 compose 把网络固定为 `172.31.253.0/24`，示例配置的 `allowed_cidrs` 同时包含网关 `172.31.253.1/32`。该网段与宿主机已有网络冲突时，两处一起修改。
+```sh
+cp deploy/config.example.toml deploy/config.toml
+sed -i.bak 's#^public_url = "https://sync.example.com"#public_url = "http://192.168.1.10:8080"#' deploy/config.toml
+sed -i.bak 's#^format = "json".*#format = "pretty"#' deploy/config.toml   # 可选：日志改为便于阅读的格式
+rm deploy/config.toml.bak
+grep -E '^(public_url|access|allowed_cidrs|format)' deploy/config.toml   # 检查结果
+```
 
-3. 构建并启动。首次构建需要编译 Rust，视机器性能约 5～15 分钟；内存小于 4 GB 时先执行 `export CARGO_BUILD_JOBS=1` 并改用 `docker compose -f deploy/compose.yaml build --build-arg CARGO_BUILD_JOBS=1`，再执行 `up -d`：
+管理入口保持默认即可：`access = "private"`，只有本机（以及 SSH 隧道）能打开控制台，对应 §1.1 的方式 A。要从别的机器打开控制台，先完成部署，再按 §3.2 调整。
 
-   ```sh
-   docker compose -f deploy/compose.yaml up -d --build
-   ```
+> 参考 compose 把网络固定为 `172.31.253.0/24`。这个网段与宿主机已有网络冲突时，`deploy/compose.yaml`（通过 override）和 `allowed_cidrs` 两处要一起修改。
 
-4. 确认两个容器都是 `running`（`couchdb` 不应出现 `Restarting`），并从日志中记下只显示一次的初始管理员密码：
+**第 3 步 · 构建并启动**
 
-   ```sh
-   docker compose -f deploy/compose.yaml ps
-   docker compose -f deploy/compose.yaml logs obsync
-   ```
+首次构建需要编译 Rust，视机器性能约 5～15 分钟：
 
-   日志中出现 `CouchDB is ready` 与 `obsync started` 即启动完成。
+```sh
+docker compose -f deploy/compose.yaml up -d --build
+```
 
-5. 创建用户、仓库与设备（管理控制台完成之前用命令行）：
+内存小于 4 GB 时，改为分两步，限制并行编译：
 
-   ```sh
-   docker compose -f deploy/compose.yaml exec obsync obsync user create alice
-   docker compose -f deploy/compose.yaml exec obsync obsync vault create Notes --user alice
-   docker compose -f deploy/compose.yaml exec obsync obsync device create "Alice Mac" --vault Notes --user alice
-   ```
+```sh
+docker compose -f deploy/compose.yaml build --build-arg CARGO_BUILD_JOBS=1
+docker compose -f deploy/compose.yaml up -d
+```
 
-   最后一条命令输出 LiveSync 的连接信息（URI、Username、Password、Database name）。设备 token 只显示一次。
+**第 4 步 · 确认启动成功，记下管理员密码**
 
-6. 在 Self-hosted LiveSync 中选择远端类型 CouchDB，填入上一步的四项。桌面端可以使用 `http://`；移动端（iOS / Android）只能连接 HTTPS，需要部署者自己的反向代理（见 §1）。
+```sh
+docker compose -f deploy/compose.yaml ps          # 两个容器都应是 running，couchdb 不应是 Restarting
+docker compose -f deploy/compose.yaml logs obsync
+```
 
-   - **第一台设备**：在 LiveSync 设置的维护（Maintenance）页执行"用本机覆盖服务器"（`Overwrite Server Data with This Device's Files`，旧版为 `Rebuild everything`），再在同步设置中选择 LiveSync 模式。新建的仓库没有数据，obsync 允许这次覆盖（见 [04 §4.6](04-sync-plane.md)）。
-   - **其他设备**：在第一台设备上用 `Copy settings as a new Setup URI` 生成 Setup URI，在新设备上导入；或者手动填写该设备自己的四项连接信息后，选择从服务器拉取（Fetch）。每台设备使用自己的 login 与 token。
-   - 设置向导中的"检查数据库配置"（Check database configuration）会显示失败：它读取 CouchDB 管理员配置，obsync 不对设备开放。服务端配置由 obsync 自动维护，忽略即可。
+日志中依次出现 `CouchDB is ready` 与 `obsync started` 即启动完成。`initial administrator created` 一段里有初始管理员密码，**只显示这一次**，先记下来。
 
-清理（删除容器与全部数据，不可恢复）：
+没有出现 `obsync started`？对照 [10 §1](10-faq.md) 排查。
+
+**第 5 步 · 登录控制台，添加设备**
+
+在服务器本机用浏览器打开 `http://127.0.0.1:8081`；或者从自己的电脑建立 SSH 隧道后打开同一地址：
+
+```sh
+ssh -L 8081:127.0.0.1:8081 <服务器>
+```
+
+用 `admin` 和上一步的密码登录，按提示修改密码。之后按概览页的“开始使用”清单：创建仓库 → 添加设备。添加设备时，控制台会显示连接信息和二维码。
+
+也可以用命令行完成同样的事（适合脚本）：
+
+```sh
+docker compose -f deploy/compose.yaml exec obsync obsync user create alice
+docker compose -f deploy/compose.yaml exec obsync obsync vault create Notes --user alice
+docker compose -f deploy/compose.yaml exec obsync obsync device create "Alice Mac" --vault Notes --user alice
+```
+
+最后一条命令输出 LiveSync 的连接信息（URI、Username、Password、Database name）。设备 token 只显示一次。
+
+**第 6 步 · 在 LiveSync 中连接**
+
+在 Self-hosted LiveSync 中选择远端类型 CouchDB，填入上一步的四项。桌面端可以使用 `http://`；移动端（iOS / Android）只能连接 HTTPS，需要你自己的反向代理（见 §1）。
+
+- **第一台设备**：在 LiveSync 设置的维护（Maintenance）页执行“用本机覆盖服务器”（`Overwrite Server Data with This Device's Files`，旧版为 `Rebuild everything`），再在同步设置中选择 LiveSync 模式。新建的仓库没有数据，obsync 允许这次覆盖（见 [04 §4.6](04-sync-plane.md)）。
+- **其他设备**：在第一台设备上用 `Copy settings as a new Setup URI` 生成 Setup URI，在新设备上导入；或者手动填写该设备自己的四项连接信息后，选择从服务器拉取（Fetch）。每台设备使用自己的 login 与 token。
+- 设置向导中的“检查数据库配置”（Check database configuration）会显示失败：它读取 CouchDB 管理员配置，obsync 不对设备开放。服务端配置由 obsync 自动维护，忽略即可。
+
+详细步骤与常见问题见 [10 §3–§5](10-faq.md)。
+
+**清理**（删除容器与全部数据，**不可恢复**，只在想彻底重来时使用）：
 
 ```sh
 docker compose -f deploy/compose.yaml down -v
 ```
-
-接入过程中的常见问题见 [10 · 常见问题](10-faq.md)。
 
 ### 2.4 平台支持与已知问题
 
@@ -157,7 +212,7 @@ docker compose -f deploy/compose.yaml down -v
 
 **macOS 上 CouchDB 反复重启（退出码 134）**
 
-现象：`couchdb` 容器处于 `Restarting (134)`；`docker compose logs couchdb` 中反复出现
+**现象**：`couchdb` 容器处于 `Restarting (134)`；`docker compose logs couchdb` 中反复出现
 
 ```
 OS monotonic time stepped backwards!
@@ -165,31 +220,46 @@ OS monotonic time stepped backwards!
 
 obsync 日志中随之出现 `CouchDB did not become ready`。
 
-原因：CouchDB 运行在 Erlang 虚拟机上。Erlang 每次读取操作系统的单调时钟都会检查它是否倒退，发现倒退立即中止进程；该检查在 Erlang 编译时固定启用（`erl_time.h` 中的 `ERTS_CHECK_MONOTONIC_TIME`），没有运行参数可以关闭。macOS 上的容器运行在一个 Linux 虚拟机中，当这个虚拟机的时钟源是不稳定的 `tsc` 时，单调时钟会出现亚毫秒级的倒退，CouchDB 随即崩溃。这是宿主环境的限制，修改 obsync 或 CouchDB 的配置都无法绕过。
+**原因**：CouchDB 运行在 Erlang 虚拟机上。Erlang 每次读取操作系统的单调时钟都会检查它是否倒退，发现倒退立即中止进程；该检查在 Erlang 编译时固定启用（`erl_time.h` 中的 `ERTS_CHECK_MONOTONIC_TIME`），没有运行参数可以关闭。macOS 上的容器运行在一个 Linux 虚拟机中，当这个虚拟机的时钟源是不稳定的 `tsc` 时，单调时钟会出现亚毫秒级的倒退，CouchDB 随即崩溃。这是宿主环境的限制，修改 obsync 或 CouchDB 的配置都无法绕过。
 
-检查容器所在虚拟机的时钟源：
+**检查**容器所在虚拟机的时钟源：
 
 ```sh
 docker run --rm alpine sh -c 'echo current: $(cat /sys/devices/system/clocksource/clocksource0/current_clocksource); echo available: $(cat /sys/devices/system/clocksource/clocksource0/available_clocksource)'
 ```
 
-- `current` 是 `kvm-clock`、`hpet` 等非 `tsc` 时钟源：不受此问题影响。
-- `current` 是 `tsc`，但 `available` 中还有 `kvm-clock` 或 `hpet`：可以临时切换（重启 Docker 运行环境后恢复）：
+| 结果 | 结论 |
+|---|---|
+| `current` 是 `kvm-clock`、`hpet` 等非 `tsc` 时钟源 | 不受此问题影响 |
+| `current` 是 `tsc`，但 `available` 中还有 `kvm-clock` 或 `hpet` | 可以临时切换（重启 Docker 运行环境后恢复），命令见下 |
+| `available` 中只有 `tsc`（Intel Mac 上的 OrbStack 实测如此） | 这个环境无法稳定运行 CouchDB |
 
-  ```sh
-  docker run --rm --privileged alpine sh -c 'echo kvm-clock > /sys/devices/system/clocksource/clocksource0/current_clocksource'
-  ```
+```sh
+docker run --rm --privileged alpine sh -c 'echo kvm-clock > /sys/devices/system/clocksource/clocksource0/current_clocksource'
+```
 
-- `available` 中只有 `tsc`（Intel Mac 上的 OrbStack 实测如此）：这个环境无法稳定运行 CouchDB。
-
-在 macOS 上测试时的建议：
+**在 macOS 上测试时的建议**：
 
 - **推荐**：把服务端部署在 Linux 机器上（局域网中的机器或云服务器），Mac 上的 Obsidian 只作为客户端连接。这与真实部署一致。
 - 尝试其他 Docker 运行环境（例如 Docker Desktop），先用上面的命令检查时钟源，不是只有 `tsc` 再部署。此组合未经验证。
 
 ## 3. 配置参考
 
-优先级：内置默认值 < `config.toml` < 环境变量（`OBSYNC__<SECTION>__<KEY>`）< 命令行参数。
+**大多数部署只需要改这几项**，其余保持默认：
+
+| 配置项 | 什么时候改 | 详见 |
+|---|---|---|
+| `sync.public_url` | **必填**：设备访问同步服务的地址 | [10 §1.3](10-faq.md) |
+| `sync.trusted_proxies` | 8080 前面有反向代理时，填代理地址 | [04 §2](04-sync-plane.md) |
+| `admin.access` | **必填**：`private` 或 `public` | §1.1、§3.2 |
+| `admin.allowed_cidrs` | `private` 时必填：允许打开控制台的地址 | §3.2 |
+| `admin.trusted_proxies` | 8081 前面有反向代理时，填代理地址 | §3.2 |
+| `admin.public_url` | 浏览器经域名访问控制台时，填地址栏里的地址 | §3.2 |
+| `log.format` | 想直接阅读日志时改为 `pretty` | |
+
+**优先级**：内置默认值 < `config.toml` < 环境变量 < 命令行参数。任何配置项都可以用环境变量 `OBSYNC__<SECTION>__<KEY>` 覆盖，例如 `OBSYNC__SYNC__PUBLIC_URL`；子表用双下划线继续连接。
+
+**全部配置项与默认值**：
 
 ```toml
 [sync]
@@ -200,20 +270,20 @@ cors_origins      = ["app://obsidian.md", "capacitor://localhost", "http://local
 cors_extra_headers = []
 max_request_body  = "64MiB"
 
-[sync.limits]
+[sync.limits]                                     # 单设备限流，见 04 §7
 rate_per_second   = 20
 burst             = 200
 max_in_flight     = 16
 max_longpoll      = 2
 
-[sync.auth_budget]
+[sync.auth_budget]                                # 认证失败预算，见 04 §6
 ip                = { failures = 20, window = "10m" }
 login_ip          = { failures = 5,  window = "10m" }
 leak_alert        = { distinct_ips = 3, window = "1h" }
 lock_initial      = "1m"
 lock_max          = "1h"
 
-[sync.breaker]
+[sync.breaker]                                    # 熔断，见 04 §8
 window            = "30s"
 min_requests      = 20
 failure_ratio     = 0.5
@@ -227,12 +297,12 @@ access            = "private"                     # 必填："private" | "public
 allowed_cidrs     = ["127.0.0.1/32", "172.31.253.1/32"]  # private 时必填；第二项是参考 compose 网络的网关
 public_url        = "https://admin.example.com"   # public 时必填，必须为 https
 trusted_proxies   = []
-metrics_cidrs     = []
+metrics_cidrs     = []                            # 免登录访问 /readyz 与 /metrics 的网络
 session_idle      = "30m"
 session_max       = "12h"
 reauth_window     = "5m"
 
-[admin.login_budget]
+[admin.login_budget]                              # 管理员登录失败预算，见 03 §5.3
 ip                = { failures = 10, window = "10m" }
 global_surge      = { failures = 30, window = "1m", max_delay = "5s" }
 
@@ -247,27 +317,26 @@ master_key_file   = "/data/master_key"                    # 不存在时自动�
 audit_retention   = "180d"
 
 [log]
-level             = "info"
-format            = "json"
+level             = "info"                        # 也接受按模块设置，如 "obsync::plane::admin=debug,info"
+format            = "json"                        # 或 "pretty"
 ```
 
 ### 3.1 启动校验
 
+**一句话**：配置有错时，obsync 在启动时就退出并说明原因，而不是带着错误配置运行。看到容器反复重启，先看 `docker compose logs obsync` 的最后几行。
+
 以下情况**拒绝启动**：
 
-- 存在未知配置项，或值无法解析。
-- `sync.public_url` 缺失。
-- `admin.access` 缺失。
-- `private` 模式下 `allowed_cidrs` 为空，或包含 `0.0.0.0/0`、`::/0`。
-- `public` 模式下 `public_url` 缺失或不是 `https://`。
-- 两个监听地址相同。
-- 主密钥文件内容不是 32 字节的 Base64 编码，或与控制存储中的校验值不匹配。
-- 主密钥文件缺失，但控制存储已经记录过主密钥。
-- 机密文件存在但为空。
-- 需要创建初始管理员，但部署者设定的用户名或密码不满足策略。
-- `couchdb.url` 不是 `http://`（CouchDB 只在内部网络访问）。
-- CouchDB 在 120 秒内没有就绪，或拒绝管理员凭据（例如密码文件被替换，而 CouchDB 已用旧密码初始化）。
-- CouchDB 版本低于 3.3。
+| 类别 | 情况 |
+|---|---|
+| 配置格式 | 存在未知配置项，或值无法解析 |
+| 必填项 | `sync.public_url` 缺失；`admin.access` 缺失 |
+| 管理入口 | `private` 模式下 `allowed_cidrs` 为空，或包含 `0.0.0.0/0`、`::/0`；`public` 模式下 `public_url` 缺失或不是 `https://` |
+| 监听 | 两个监听地址相同 |
+| 主密钥 | 文件内容不是 32 字节的 Base64 编码，或与控制存储中的校验值不匹配；文件缺失，但控制存储已经记录过主密钥 |
+| 机密文件 | 文件存在但为空 |
+| 初始管理员 | 需要创建初始管理员，但部署者设定的用户名或密码不满足策略 |
+| CouchDB | `couchdb.url` 不是 `http://`（CouchDB 只在内部网络访问）；120 秒内没有就绪，或拒绝管理员凭据（例如密码文件被替换，而 CouchDB 已用旧密码初始化）；版本低于 3.3 |
 
 以下情况**启动但告警**：
 
@@ -277,7 +346,7 @@ format            = "json"
 
 ### 3.2 管理入口：`access`、`trusted_proxies`、`allowed_cidrs`、`public_url`
 
-这四项共同决定谁能打开管理控制台、能否登录。设计见 [05 §2](05-admin-plane.md) 与 [03 §5.5](03-security.md)。
+**一句话**：这四项决定谁能打开控制台、能不能登录。填错的典型表现是“浏览器显示无法连接”（来源不在 `allowed_cidrs`）或“登录页能打开但登录失败”（`public_url` 和地址栏不一致）。设计见 [05 §2](05-admin-plane.md) 与 [03 §5.5](03-security.md)。
 
 **obsync 如何判断一个请求**
 
@@ -298,7 +367,7 @@ format            = "json"
 3. **`allowed_cidrs`**（`private` 时必填）：列出**经第 1 步解析后**的客户端地址，即浏览器所在的设备或网络，而不是代理的地址。不接受 `0.0.0.0/0` 与 `::/0`，需要对任意地址开放时改用 `public`。
 4. **`public_url`**：见下文。
 
-不确定请求经过了哪些转发时，先观察再填写：临时打开入口守卫的调试日志，访问一次，再看被拒绝的连接来自哪里。
+不确定请求经过了哪些转发时，**先观察再填写**：临时打开入口守卫的调试日志，访问一次，再看被拒绝的连接来自哪里。
 
 ```sh
 # config.toml 中临时设置 [log] level = "obsync::plane::admin=debug,info"，然后：
@@ -332,36 +401,46 @@ X-Forwarded-Proto: https
 
 ## 4. 命令行
 
+**怎么执行**：obsync 运行在容器里，命令要通过 `docker compose exec` 执行，例如：
+
+```sh
+docker compose -f deploy/compose.yaml exec obsync obsync device list
+```
+
+为了少打字，可以设一个别名：`alias obsync='docker compose -f deploy/compose.yaml exec obsync obsync'`。
+
 | 命令 | 说明 |
 |---|---|
-| `obsync serve` | 运行服务（容器默认命令） |
-| `obsync init` | 交互式生成 `config.toml` 与 `compose.yaml` |
+| `obsync serve` | 运行服务（容器默认命令，一般不需要手动执行） |
 | `obsync admin create <用户名>` | 创建管理员 |
-| `obsync admin reset-password <用户名>` | 重置密码并使其会话失效 |
+| `obsync admin reset-password <用户名>` | 忘记密码时使用：重置密码并使其会话失效 |
 | `obsync admin list` | 列出管理员 |
 | `obsync user create <名称> [--display-name]` · `user list` | 创建 / 列出用户 |
 | `obsync vault create <名称> [--user]` · `vault list` | 创建 / 列出仓库（只写期望状态，由调和器创建数据库） |
-| `obsync vault reset <名称> [--user] --yes` | 删除仓库在服务器上的全部数据（调和器删除并重建数据库，设备凭据不变）。之后在保存完整笔记的设备上执行 LiveSync 的"覆盖服务器"，其他设备重新拉取 |
+| `obsync vault reset <名称> [--user] --yes` | 删除仓库在服务器上的全部数据（调和器删除并重建数据库，设备凭据不变）。之后在保存完整笔记的设备上执行 LiveSync 的“覆盖服务器”，其他设备重新拉取 |
 | `obsync device create <设备名> --vault <仓库> [--user] [--platform] [--read-only] [--login]` | 添加设备，显示一次连接信息 |
 | `obsync device rotate-token <login>` · `device list` | 轮换 token（旧 token 立即失效）/ 列出设备 |
-| `obsync doctor` | 检查配置、机密、控制存储、CouchDB 连接与配置、CouchDB 是否从外部可达、监听地址 |
-| `obsync backup <输出路径>` | 生成控制存储一致性快照并打包清单 |
 | `obsync migrate` | 只执行迁移（`serve` 启动时也会自动执行） |
 | `obsync version` | 版本与构建信息 |
+| `obsync init` | （M5，尚未实现）交互式生成 `config.toml` 与 `compose.yaml` |
+| `obsync doctor` | （M5，尚未实现）检查配置、机密、控制存储、CouchDB 连接与配置、CouchDB 是否从外部可达、监听地址 |
+| `obsync backup <输出路径>` | （M5，尚未实现）生成控制存储一致性快照并打包清单 |
 
-在容器中执行：`docker compose exec obsync obsync <命令>`。说明：
+说明：
 
 - 命令行与管理 API 调用同一套服务，写入同样的审计事件，操作者记为 `cli`。
 - 密码**不接受命令行参数**（会出现在 `ps` 与 shell 历史中）：加 `--password-stdin` 从标准输入读取第一行，否则自动生成并显示一次，且首次登录必须修改。
 - 只有一个用户时 `--user` 可以省略。
 - 需要主密钥的命令（如创建仓库）只校验、不生成主密钥：安装必须先完整启动过一次 `serve`。
-- `user`、`vault`、`device` 命令在控制台完成前用于日常管理，之后保留用于脚本与排障。
+- `user`、`vault`、`device` 命令与控制台的功能重叠，保留用于脚本与排障。
 
 ## 5. CouchDB 要求
 
+**一句话**：使用官方 CouchDB 3.5 镜像即可，需要的配置由 obsync 自动维护，不需要手动设置。
+
 - 版本：3.3 及以上，推荐 3.5。
 - 单节点模式。
-- 调和器负责保持以下配置：
+- 调和器负责保持以下配置（被手动改掉后，最多 5 分钟内会被改回）：
 
 | 配置 | 值 | 原因 |
 |---|---|---|
@@ -375,6 +454,8 @@ X-Forwarded-Proto: https
 
 ## 6. 升级
 
+**一句话**：升级时控制存储会自动迁移，迁移前自动生成快照；不支持降级。具体操作步骤见 §6.1。
+
 - 版本号遵循语义化版本；同一主版本内保证配置与控制存储向前兼容。
 - 控制存储只做前向迁移。`serve` 或 `migrate` 发现待执行的迁移时，先用 `VACUUM INTO` 在控制存储所在目录的 `backups/` 下生成快照（`obsync.db.pre-<版本>.<毫秒时间戳>`），再执行迁移；任何一步失败都拒绝启动。全新安装不生成快照。
 - 控制存储的结构版本高于当前程序所支持的版本时（即降级），拒绝启动。
@@ -382,7 +463,14 @@ X-Forwarded-Proto: https
 
 ### 6.1 更新参考 compose 部署
 
-拉取新代码、修改 compose 文件或镜像之后，**整体重建**整个 compose 项目，不要只重建 obsync：
+**先看你改了什么**，再选对应的操作：
+
+| 改了什么 | 执行 |
+|---|---|
+| 只改了 `config.toml` | `docker compose -f deploy/compose.yaml restart obsync` |
+| 拉取了新代码，或改了 compose 文件、override 文件、镜像 | 下面的完整步骤（`down` 再 `up`） |
+
+**完整步骤**：整体重建整个 compose 项目，不要只重建 obsync。
 
 ```sh
 git pull
@@ -391,7 +479,7 @@ docker compose -f deploy/compose.yaml up -d --build
 docker compose -f deploy/compose.yaml logs -f obsync  # 出现 obsync started 后按 Ctrl+C
 ```
 
-确认两个入口都在监听（在部署机器上执行；返回任意 HTTP 状态码即可，`000` 表示没有在监听）：
+**确认两个入口都在监听**（在部署机器上执行；返回任意 HTTP 状态码即可，`000` 表示没有在监听）：
 
 ```sh
 curl -s -o /dev/null -w 'sync  %{http_code}\n' http://127.0.0.1:8080/
@@ -412,9 +500,17 @@ obsync 在连上 CouchDB 并完成第一次调和之后才绑定监听（[02 §4
 docker run --rm --network container:obsync-obsync-1 busybox nslookup couchdb 127.0.0.11
 ```
 
-**`down` 保留哪些东西**：`down` 删除容器与 `backend` 网络，不删除命名卷。用户、仓库、设备、管理员、主密钥（`obsync-data`），CouchDB 管理员密码（`obsync-secrets`）与笔记数据（`couchdb-data`）全部保留，设备不需要重新配置。**会删除数据的操作**：`down -v`、`docker volume prune`、`docker system prune --volumes`、`docker volume rm`。
+**`down` 保留哪些东西**：`down` 删除容器与 `backend` 网络，不删除命名卷。
 
-**只改了 `config.toml`**：配置文件以只读方式挂载，`docker compose -f deploy/compose.yaml restart obsync` 即可让新配置生效。`restart` 不读取 compose 文件，端口、环境变量、镜像的改动必须用上面的步骤。
+| 数据 | 所在卷 | `down` 之后 |
+|---|---|---|
+| 用户、仓库、设备、管理员、主密钥 | `obsync-data` | 保留 |
+| CouchDB 管理员密码 | `obsync-secrets` | 保留 |
+| 笔记数据 | `couchdb-data` | 保留 |
+
+设备不需要重新配置。**会删除数据的操作**：`down -v`、`docker volume prune`、`docker system prune --volumes`、`docker volume rm`。
+
+**`restart` 的作用范围**：配置文件以只读方式挂载，`restart obsync` 会重新读取 `config.toml`。但 `restart` 不读取 compose 文件，端口、环境变量、镜像的改动必须用完整步骤。
 
 **本地修改 compose**：不要直接编辑 `deploy/compose.yaml`（之后 `git pull` 会冲突），在同一目录新建 `compose.override.yaml`，只写与参考文件不同的部分。例如让其他机器上的可信代理访问管理面：
 
@@ -431,26 +527,27 @@ services:
 - 在 `deploy/` 目录中执行不带 `-f` 的 `docker compose` 时，override 文件会自动合并；一旦用 `-f` 指定文件，就必须把它也列出：`docker compose -f deploy/compose.yaml -f deploy/compose.override.yaml ...`。用 `docker compose ... config` 查看合并结果。
 - 不要把整个 `compose.yaml` 复制成 override 文件：复制件中的旧内容会在以后覆盖参考文件的更新。
 - 与 `deploy/config.toml` 一样，`deploy/compose.override.yaml` 属于单个部署，已在 `.gitignore` 中排除。
+- 8081 发布到所有网卡后，注意 §3.2 中关于网关地址的说明。
 
 ## 7. 备份与恢复
 
-**需要一起备份的三样东西**：
+**一句话**：三样东西要一起备份，缺一样都会有损失。
 
-| 内容 | 方法 |
-|---|---|
-| 控制存储 | `obsync backup`（可在运行中执行） |
-| CouchDB 数据 | 停止写入后快照数据卷，或复制到另一个 CouchDB |
-| 主密钥 | 与上述备份分开保管 |
+| 内容 | 方法 | 缺了会怎样 |
+|---|---|---|
+| 控制存储 | `obsync backup`（M5 实现，可在运行中执行） | 所有设备都无法认证 |
+| CouchDB 数据 | 停止写入后快照数据卷，或复制到另一个 CouchDB | 笔记需要从设备重新上传 |
+| 主密钥 | 与上述备份**分开**保管 | 存储账号密码无法解密（可以通过轮换全部存储账号恢复） |
 
-缺少控制存储，所有设备都无法认证；缺少主密钥，存储账号密码无法解密（可以通过轮换全部存储账号恢复）；缺少 CouchDB 数据，笔记需要从设备重新上传。
+`obsync backup` 实现之前，用停机备份：先 `docker compose -f deploy/compose.yaml stop`，再复制三个命名卷的内容，然后 `start`。备份中含主密钥，存放时注意保密，不要放在仓库目录里。
 
 **恢复**：放回控制存储与 CouchDB 数据卷、放回主密钥 → 启动 → 调和器自动修复两者之间的差异。
 
 ## 8. 可观测性
 
-**日志**：JSON；每条请求日志包含 `request_id`、`plane`、`device_id` 或 `admin_id`、`vault_id`、路由类别、状态码、耗时、上下行字节数、客户端 IP。
+**日志**：默认 JSON（`log.format = "pretty"` 改为便于阅读的格式）；每条请求日志包含 `request_id`、`plane`、`device_id` 或 `admin_id`、`vault_id`、路由类别、状态码、耗时、上下行字节数、客户端 IP。排查时常用的命令见 [10 §7](10-faq.md)。
 
-**指标**（`/metrics`）：
+**指标**（M5 实现；`/metrics`，Prometheus 格式；需要登录，或来自 `admin.metrics_cidrs`）：
 
 | 指标 | 说明 |
 |---|---|
@@ -465,4 +562,4 @@ services:
 | `obsync_devices_online` | 在线设备 |
 | `obsync_couchdb_up` | CouchDB 可用性 |
 
-**健康检查**：`/healthz`（存活）、`/readyz`（就绪）。
+**健康检查**：`/healthz`（存活，无需登录）、`/readyz`（就绪：控制存储与 CouchDB 可用、首次调和已完成）。

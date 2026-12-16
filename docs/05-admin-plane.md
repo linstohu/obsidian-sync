@@ -1,8 +1,14 @@
 # 05 · 管理面
 
-管理面服务管理员：控制台静态资源、管理 API、事件流、健康检查与指标。认证与会话的安全规则见 [03 §5](03-security.md)。
+> **这篇讲什么**：管理入口怎么挡住无关来源；管理 API 的约定和全部接口；事件推送；初始管理员怎么来；仓库的生命周期。
+> **谁该读**：改动管理面或控制台的人；写脚本调用管理 API 的人。部署者只需要读 §2（入口守卫）和 §6（初始管理员）。
+> **前置**：认证与会话的安全规则见 [03 §5](03-security.md)。
+
+管理面（默认监听 `8081`）服务管理员，提供控制台页面、管理 API、事件流、健康检查与指标。它和同步面是两套完全独立的路由，设备凭据在这里无效。
 
 ## 1. 路由总览
+
+除了登录、控制台页面和存活检查，其余路径都要先登录：
 
 | 路径 | 需要登录 | 说明 |
 |---|---|---|
@@ -10,7 +16,7 @@
 | `/api/auth/login` | 否 | 登录 |
 | `/healthz` | 否 | 进程存活 |
 | `/readyz` | 是 | 控制存储与 CouchDB 可用、首次调和已完成 |
-| `/metrics` | 是 | Prometheus 指标 |
+| `/metrics` | 是 | Prometheus 指标（M5 实现） |
 | `/api/*`（其余） | 是 | 管理 API |
 | `/api/events` | 是 | SSE 事件流 |
 
@@ -18,7 +24,9 @@
 
 ## 2. 入口守卫
 
-在任何路由处理之前执行：
+**一句话**：入口守卫在任何路由之前执行，决定一个请求能不能进入管理面。`private` 模式下，不在允许范围内的来源会被直接断开，连登录页都看不到。
+
+部署时这几个配置项怎么填、怎么验证，见 [08 §3.2](08-deployment-operations.md)。这里是规则本身：
 
 - `admin.access = "private"`：客户端 IP（按 `admin.trusted_proxies` 解析）不在 `admin.allowed_cidrs` 中时，直接关闭连接，不返回任何内容。TCP 对端既不在 `allowed_cidrs` 也不是可信代理时，在读取请求之前就关闭；经可信代理到达的请求逐个按 `X-Forwarded-For` 解析出的客户端判断。为了能"不响应地关闭"，管理面不使用 `axum::serve`，而是自己的接受循环（hyper 服务返回错误即断开连接）。
 - `admin.access = "public"`：不检查来源；但请求必须来自 `admin.trusted_proxies` 且带 `X-Forwarded-Proto: https`（取最近一跳，即最后一个值），否则返回 `421 https_required`，并在日志中提示配置错误。
@@ -26,6 +34,8 @@
 - 管理入口的源（CSRF 检查用，见 [03 §5.5](03-security.md)）：配置了 `admin.public_url` 时为其源；否则为浏览器实际使用的协议加 `Host` 头。
 
 ## 3. API 约定
+
+所有管理 API 共同遵守的规则。写客户端代码时，先看这一节：
 
 - 前缀 `/api`，请求与响应均为 JSON。
 - 错误格式：`{"error": {"code": "vault_name_taken", "message": "…", "details": {}}}`；`code` 稳定，供控制台本地化；`message` 固定为英文，只用于排障与命令行。
@@ -39,6 +49,8 @@
 - 控制台静态资源由 rust-embed 在编译时嵌入（`web/dist`）。`/api` 之外的 GET 请求返回控制台：`assets/` 下带哈希的文件缓存一年，其余文件与回落的 `index.html` 每次重新验证（ETag）；像文件名的路径不存在时返回 404，其余路径回落到 `index.html`，以支持前端路由。编译时没有 `web/dist` 也能构建，页面会提示控制台未构建，API 不受影响。`/api` 下的未知路径仍返回 JSON 的 `404 not_found`。
 
 ## 4. API 清单
+
+按资源分组列出。对象字段都写在各小节表格下方；完整的请求与响应结构以 `web/openapi.json` 为准。
 
 ### 4.1 认证与管理员
 
@@ -66,6 +78,8 @@
 |---|---|---|
 | GET | `/api/overview` | 健康状态、熔断状态、未确认告警数、仓库与设备统计、在线设备 |
 | GET | `/api/events` | SSE，见 §5 |
+
+- 概览：`{health: {control_store, couchdb}, breaker, unacknowledged_alerts, vaults: {total, provisioning, ready, disabled, resetting, deleting, failing}, devices: {total, active, disabled, online, never_seen}, online_devices}`；`breaker` 为 `{state, until, level}`：`state` 为 `closed`、`open` 或 `half_open`，`until` 是打开状态结束的时间（毫秒），`level` 是连续打开的次数；`online_devices` 最多 20 台。
 
 ### 4.3 用户
 
@@ -135,12 +149,11 @@
 |---|---|---|
 | GET | `/api/security/lockouts` | 当前锁定（同步面与管理面）：`[{key, until, level}]` |
 | DELETE | `/api/security/lockouts/{key}` | 解除锁定 |
-
-锁定的 `key` 形如 `admin_login:<IP>`（管理面登录）、`sync_ip:<IP>` 与 `sync_login:<login>@<IP>`（同步面，见 [04 §6](04-sync-plane.md)）。锁定只保存在内存中，重启后清零（见 [03 §9](03-security.md)）。
 | GET | `/api/alerts` | 告警列表 |
 | POST | `/api/alerts/{id}/ack` | 确认告警 |
 | GET | `/api/audit` | 审计日志，按时间、操作者、对象、动作过滤 |
 
+- 锁定的 `key` 形如 `admin_login:<IP>`（管理面登录）、`sync_ip:<IP>` 与 `sync_login:<login>@<IP>`（同步面，见 [04 §6](04-sync-plane.md)）。锁定只保存在内存中，重启后清零（见 [03 §9](03-security.md)）。
 - 告警列表按时间倒序，可按 `open`（是否未解决）、`acked`（是否已确认）过滤。确认告警写审计 `alert.acked`，重复确认保留第一次的确认人与时间。
 - 审计查询按时间倒序；参数 `from`（含）与 `to`（不含）为毫秒时间戳，`actor_kind`、`actor_id`、`target_kind`、`target_id` 精确匹配，`action` 为精确动作或以 `.` 结尾的前缀（如 `vault.`）。
 
@@ -151,11 +164,12 @@
 | GET | `/api/system` | 版本、配置摘要（不含机密）、CouchDB 版本与检查结果 |
 | POST | `/api/system/check` | 立即执行一次完整检查与调和 |
 
-- 概览：`{health: {control_store, couchdb}, breaker, unacknowledged_alerts, vaults: {total, provisioning, ready, disabled, resetting, deleting, failing}, devices: {total, active, disabled, online, never_seen}, online_devices}`；`breaker` 为 `{state, until, level}`：`state` 为 `closed`、`open` 或 `half_open`，`until` 是打开状态结束的时间（毫秒），`level` 是连续打开的次数；`online_devices` 最多 20 台。
 - 系统：`{version, config, couchdb: {reachable, version, version_supported, minimum_version, node_config}}`。`config` 是配置摘要，不含任何机密文件路径；CouchDB 地址去掉用户信息。`node_config` 逐项列出调和器维护的节点配置及其当前值。
 - `POST /api/system/check` 请调和器立即执行一次完整调和（节点配置与所有仓库，忽略退避），并返回当前的系统信息；调和在后台进行，结果通过事件流与告警体现。
 
 ## 5. 事件流
+
+**一句话**：控制台通过一条长连接（SSE，服务端推送事件）实时得知仓库、设备、告警的变化，不需要反复刷新。
 
 `GET /api/events`（SSE）推送以下事件，控制台据此更新缓存，无需轮询：
 
@@ -171,7 +185,7 @@
 
 事件只包含对象 ID 与状态摘要，不包含机密。断线重连时使用 `Last-Event-ID` 补发，补发不了时前端整体刷新数据。
 
-实现要点：
+实现要点（写控制台或调试事件时才需要）：
 
 - 事件来源：后台任务每 2 秒比较一次控制存储的快照（仓库状态与错误、设备的首次连接与在线状态、未解决告警、登录锁定），把差异作为事件发布；CouchDB 可用性每 10 秒探测一次。这样命令行（另一个进程）与调和器造成的变化也会出现，不需要每个写入点单独通知。代价是事件最多延迟约 2 秒，设备在线状态还受活动每 30 秒落盘的影响。
 - 事件格式：`event:` 为事件名，`data:` 为 JSON，`id:` 为 `<启动标识>-<序号>`。仓库被移除时发送 `vault.updated`，`state` 为 `deleted`。
@@ -180,6 +194,10 @@
 - 关闭进程时，事件流在 5 秒宽限期后被断开。
 
 ## 6. 管理员的初始化
+
+**一句话**：第一次启动时 obsync 自动创建一个管理员。你可以事先指定密码；不指定的话，密码会在启动日志里显示一次，首次登录后必须修改。
+
+具体规则：
 
 - 网关启动时，如果控制存储中没有任何管理员，就创建初始管理员，用户名取 `OBSYNC_ADMIN_USERNAME`（默认 `admin`）：
   1. 部署者设定了 `OBSYNC_ADMIN_PASSWORD` 或 `OBSYNC_ADMIN_PASSWORD_FILE`：通过密码策略检查后使用；不满足策略则拒绝启动。
@@ -200,6 +218,8 @@
 | 版本与节点检查 | `GET /`、`GET /_node/_local/_config/...` |
 
 ### 7.1 仓库生命周期
+
+仓库在任一时刻处于下图中的一个状态。日常只会看到 `ready`（正常）和 `disabled`（停用）；其他状态是创建、重置、删除过程中的过渡状态，通常几秒内结束。
 
 ```
             创建
@@ -225,6 +245,8 @@
 - **删除**：删除数据库、存储账号（`_users` 文档）、设备与仓库记录。
 
 ### 7.2 存储账号轮换与压缩
+
+两个维护操作：**轮换**更换仓库访问 CouchDB 的账号（怀疑泄露时用），**压缩**回收 CouchDB 中旧版本文档占用的空间。两者都不影响设备同步。
 
 **轮换**不在原账号上改密码：CouchDB 异步刷新认证缓存，改密码后的一小段时间里新旧密码都可能被拒绝，正在同步的设备会收到错误。因此轮换是"换成新账号"：
 
