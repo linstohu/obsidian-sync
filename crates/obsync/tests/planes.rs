@@ -25,7 +25,7 @@ use obsync::{
     },
     service::{
         Actor, admin_auth::AdminAuth, admins, device_auth::DeviceAuthenticator,
-        sync_activity::SyncActivity, sync_auth_budget::SyncAuthGuard,
+        sync_activity::SyncActivity, sync_auth_budget::SyncAuthGuard, sync_limits::DeviceLimits,
     },
     store::Store,
 };
@@ -120,6 +120,7 @@ async fn start_with(admin: &str) -> Running {
         upstream: Upstream::new(&config.couchdb.url),
         activity: SyncActivity::new(store.clone()),
         auth_guard: Arc::clone(&sync_auth),
+        limits: DeviceLimits::new(&config.sync.limits),
         reconcile: None,
         trusted_proxies: Vec::new(),
         max_request_body: config.sync.max_request_body.as_u64(),

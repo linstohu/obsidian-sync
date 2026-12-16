@@ -163,7 +163,13 @@ LiveSync 的"用本机覆盖服务器"（`Overwrite Server Data with This Device
 | 同时处理中的请求 | 16 |
 | 同时挂起的 `_changes` 长连接 | 2 |
 
-超出时返回 `429` + `Retry-After`，与认证失败预算无关。
+超出时返回 `429` + `Retry-After`（CouchDB 风格的 `{"error":"too_many_requests"}`），与认证失败预算无关。
+
+- 只计通过认证与请求范围检查的请求；被拒绝的请求不占用名额。
+- `_changes` 的 `longpoll` 与 `continuous` 视为长连接。
+- 并发名额一直占用到响应体发送完毕或客户端断开，而不只是到处理函数返回。
+- 已用 PouchDB 端到端测试确认：带 `retry: true` 的实时复制（LiveSync 的用法）遇到 `429` 会退避重试，不会停止同步（`tests/e2e/limits.js`）。
+- 规则可用配置项 `sync.limits` 调整。
 
 ## 8. 熔断
 

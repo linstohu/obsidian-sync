@@ -9,6 +9,7 @@ pub mod devices;
 pub mod events;
 pub mod sync_activity;
 pub mod sync_auth_budget;
+pub mod sync_limits;
 pub mod users;
 pub mod vaults;
 

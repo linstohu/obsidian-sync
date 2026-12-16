@@ -43,6 +43,7 @@ use crate::{
         device_auth::{AuthFailure, AuthenticatedDevice, DeviceAuthenticator},
         sync_activity::SyncActivity,
         sync_auth_budget::SyncAuthGuard,
+        sync_limits::{DeviceLimits, Permit},
     },
     store::{NewAlert, Severity, Store},
 };
@@ -63,6 +64,8 @@ pub struct SyncState {
     pub activity: Arc<SyncActivity>,
     /// Authentication failure budget, shared with the admin plane.
     pub auth_guard: Arc<SyncAuthGuard>,
+    /// Per-device rate and concurrency limits.
+    pub limits: Arc<DeviceLimits>,
     pub reconcile: Option<reconcile::Handle>,
     pub trusted_proxies: Vec<IpNet>,
     pub max_request_body: u64,
@@ -182,6 +185,32 @@ async fn handle(
     };
     span.record("route", allowed.route.category());
 
+    // Per-device rate and concurrency (docs/04 §7); the permit is held
+    // until the response body has been sent.
+    let longpoll = matches!(allowed.route, Route::Changes(feed) if feed.feed != Feed::Normal);
+    let permit = match state.limits.admit(&device.device_id, longpoll) {
+        Ok(permit) => permit,
+        Err(refusal) => {
+            tracing::debug!(reason = refusal.as_str(), "device request limited");
+            return respond::too_many_requests(refusal.retry_after_secs());
+        }
+    };
+    let response = dispatch(&state, &device, allowed, ip, request).await;
+    response.map(|body| {
+        Body::new(Holding {
+            inner: body,
+            _permit: permit,
+        })
+    })
+}
+
+async fn dispatch(
+    state: &SyncState,
+    device: &AuthenticatedDevice,
+    allowed: route::Allowed,
+    ip: IpAddr,
+    request: Request,
+) -> Response {
     match allowed.route {
         Route::ServerInfo => return respond::welcome(&state.server_uuid),
         Route::DbCreate => return respond::file_exists(),
@@ -191,19 +220,45 @@ async fn handle(
                 .get::<RequestId>()
                 .map(|id| id.0.to_string())
                 .unwrap_or_default();
-            return reset::reset(&state, &device, ip, &request_id).await;
+            return reset::reset(state, device, ip, &request_id).await;
         }
         _ => {}
     }
 
     forward(
-        &state,
-        &device,
+        state,
+        device,
         allowed.route,
         allowed.inspect_bulk_docs,
         request,
     )
     .await
+}
+
+/// A response body that keeps the request's [`Permit`] until it ends.
+struct Holding {
+    inner: Body,
+    _permit: Permit,
+}
+
+impl hyper::body::Body for Holding {
+    type Data = axum::body::Bytes;
+    type Error = axum::Error;
+
+    fn poll_frame(
+        mut self: std::pin::Pin<&mut Self>,
+        cx: &mut std::task::Context<'_>,
+    ) -> std::task::Poll<Option<Result<hyper::body::Frame<Self::Data>, Self::Error>>> {
+        std::pin::Pin::new(&mut self.inner).poll_frame(cx)
+    }
+
+    fn is_end_stream(&self) -> bool {
+        self.inner.is_end_stream()
+    }
+
+    fn size_hint(&self) -> hyper::body::SizeHint {
+        self.inner.size_hint()
+    }
 }
 
 async fn count_failure(state: &SyncState, login: Option<&str>, ip: IpAddr, failure: AuthFailure) {

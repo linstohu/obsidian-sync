@@ -73,6 +73,10 @@ node "$here/replicate.js" http://127.0.0.1:18080 \
   "$(field "$work/rw.txt" Database)" \
   "$(field "$work/rw.txt" Username:)" "$(field "$work/rw.txt" Password:)" \
   "$(field "$work/ro.txt" Username:)" "$(field "$work/ro.txt" Password:)"
+node "$here/limits.js" http://127.0.0.1:18080 \
+  "$(field "$work/rw.txt" Database)" \
+  "$(field "$work/rw.txt" Username:)" "$(field "$work/rw.txt" Password:)" \
+  "$(field "$work/ro.txt" Username:)" "$(field "$work/ro.txt" Password:)"
 node "$here/rebuild.js" http://127.0.0.1:18080 \
   "$(field "$work/fresh.txt" Database)" \
   "$(field "$work/fresh.txt" Username:)" "$(field "$work/fresh.txt" Password:)" \

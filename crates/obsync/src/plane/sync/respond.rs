@@ -117,6 +117,19 @@ pub fn unavailable(retry_after_secs: u64) -> Response {
     response
 }
 
+/// Per-device rate or concurrency limit (docs/04 §7).
+pub fn too_many_requests(retry_after_secs: u64) -> Response {
+    let mut response = couch_error(
+        StatusCode::TOO_MANY_REQUESTS,
+        "too_many_requests",
+        "Too many requests from this device; try again shortly.",
+    );
+    response
+        .headers_mut()
+        .insert(header::RETRY_AFTER, retry_after_secs.into());
+    response
+}
+
 pub fn gateway_timeout() -> Response {
     couch_error(
         StatusCode::GATEWAY_TIMEOUT,

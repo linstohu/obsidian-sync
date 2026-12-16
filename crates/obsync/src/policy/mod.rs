@@ -4,5 +4,6 @@
 
 pub mod budget;
 pub mod bulk_docs;
+pub mod rate;
 pub mod reset;
 pub mod route;
