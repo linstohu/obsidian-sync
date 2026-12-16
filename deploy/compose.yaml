@@ -1,8 +1,13 @@
 # Reference deployment. See docs/08-deployment-operations.md §2.
 #
-#   cp deploy/config.example.toml deploy/config.toml   # then edit sync.public_url
-#   docker compose -f deploy/compose.yaml up -d --build
-#   docker compose -f deploy/compose.yaml logs obsync   # initial admin password, once
+#   cd deploy
+#   cp config.example.toml config.toml   # then edit sync.public_url
+#   docker compose up -d --build
+#   docker compose logs obsync           # initial admin password, once
+#   ./obsync device list                 # obsync commands run in the container
+#
+# Run docker compose in this directory without -f, so that a local
+# compose.override.yaml is merged automatically.
 #
 # CouchDB publishes no ports: it is reachable only by obsync on the backend
 # network. obsync generates the CouchDB admin password on first start;

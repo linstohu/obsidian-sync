@@ -1,0 +1,20 @@
+#!/usr/bin/env bash
+# Run an obsync command inside the running obsync container of the
+# reference compose deployment, e.g.
+#
+#   deploy/obsync admin reset-password admin
+#   deploy/obsync device list
+#
+# Works from any directory and includes deploy/compose.override.yaml when
+# it exists. A terminal is attached only when both stdin and stdout are
+# terminals, so piping works (e.g. `... | deploy/obsync admin create x --password-stdin`).
+set -euo pipefail
+
+script_dir="$(cd "$(dirname "$0")" && pwd)"
+compose=(docker compose -f "$script_dir/compose.yaml")
+[ -f "$script_dir/compose.override.yaml" ] && compose+=(-f "$script_dir/compose.override.yaml")
+
+no_tty=()
+{ [ -t 0 ] && [ -t 1 ]; } || no_tty=(-T)
+
+exec "${compose[@]}" exec ${no_tty[@]+"${no_tty[@]}"} obsync obsync "$@"

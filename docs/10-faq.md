@@ -9,12 +9,7 @@
 
 - LiveSync 的界面文字随版本变化较大。下文给出英文界面中常见的按钮名，找不到时按含义寻找。
 - `<域名>`、`<login>`、`<token>`、`<数据库名>` 是占位符，换成添加设备时（控制台或 `obsync device create`）显示的连接信息。**不要把 token 贴到聊天、工单或截图中**；泄露后按 §2.3 轮换。
-- 服务端命令在仓库目录（含 `deploy/compose.yaml`）中执行，并使用以下简写：
-
-  ```sh
-  alias dc='docker compose -f deploy/compose.yaml'
-  alias obsync='docker compose -f deploy/compose.yaml exec obsync obsync'
-  ```
+- 服务端命令都在仓库的 `deploy/` 目录中执行（`cd <仓库>/deploy`）：`docker compose` 不带 `-f`，obsync 命令写成 `./obsync <命令>`。约定的原因见 [08 开头](08-deployment-operations.md)。
 
 ## 按现象查找
 
@@ -64,7 +59,7 @@
 
 ### 1.2 Intel Mac + OrbStack：CouchDB 一直 `Restarting (134)`
 
-`dc logs couchdb` 反复出现 `OS monotonic time stepped backwards!`，obsync 日志随之出现 `CouchDB did not become ready`。
+`docker compose logs couchdb` 反复出现 `OS monotonic time stepped backwards!`，obsync 日志随之出现 `CouchDB did not become ready`。
 
 Erlang 发现系统单调时钟倒退时会立即中止，这项检查无法关闭；Docker 的 Linux 虚拟机只有不稳定的 `tsc` 时钟源时就会触发。按 [08 §2.4](08-deployment-operations.md) 检查时钟源。若只有 `tsc`（Intel Mac + OrbStack 实测如此），把服务端部署到 Linux 机器上，Mac 只做客户端。
 
@@ -78,15 +73,15 @@ Erlang 发现系统单调时钟倒退时会立即中止，这项检查无法关�
 | 局域网内其他设备 | `http://<服务端局域网 IP>:8080` |
 | 经部署者自己的反向代理以 HTTPS 访问 | `https://<域名>` |
 
-**移动端（iOS / Android）只能连接 HTTPS。** obsync 不处理 TLS 与域名，需要部署者在 `8080` 前放置自己的反向代理。修改后执行 `dc restart obsync`。
+**移动端（iOS / Android）只能连接 HTTPS。** obsync 不处理 TLS 与域名，需要部署者在 `8080` 前放置自己的反向代理。修改后执行 `docker compose restart obsync`。
 
 ### 1.4 初始管理员密码在哪？
 
-未设置 `OBSYNC_ADMIN_PASSWORD` 时，obsync 首次启动生成密码，在 `dc logs obsync` 的 `initial administrator created` 一段中显示**一次**，首次登录必须修改。它只用于管理控制台，与设备同步无关。
+未设置 `OBSYNC_ADMIN_PASSWORD` 时，obsync 首次启动生成密码，在 `docker compose logs obsync` 的 `initial administrator created` 一段中显示**一次**，首次登录必须修改。它只用于管理控制台，与设备同步无关。
 
 ### 1.5 更新后同步与管理入口都打不开，日志显示 `dns error`
 
-obsync 日志反复出现 `CouchDB did not become ready` 与 `dns error: failed to lookup address information`：重建后的 obsync 容器解析不了 `couchdb`。执行 `dc down`（不要加 `-v`）再 `dc up -d`，数据全部保留。以后更新时一律整体重建，见 [08 §6.1](08-deployment-operations.md)。
+obsync 日志反复出现 `CouchDB did not become ready` 与 `dns error: failed to lookup address information`：重建后的 obsync 容器解析不了 `couchdb`。执行 `docker compose down`（不要加 `-v`）再 `docker compose up -d`，数据全部保留。以后更新时一律整体重建，见 [08 §6.1](08-deployment-operations.md)。
 
 ### 1.6 浏览器打开同步地址，显示 `{"error":"unauthorized","reason":"Name or password is incorrect."}`
 
@@ -102,9 +97,9 @@ curl -s -o /dev/null -w 'admin %{http_code}\n' http://127.0.0.1:8081/
 
 | 现象 | 原因 | 处理 |
 |---|---|---|
-| 上面的命令返回 `000` | obsync 没有在监听 | 看 `dc logs obsync` 的最后几行，常见是 §1.5 |
+| 上面的命令返回 `000` | obsync 没有在监听 | 看 `docker compose logs obsync` 的最后几行，常见是 §1.5 |
 | 本机能打开，其他机器“无法连接” | 来源地址不在 `admin.allowed_cidrs`，或 8081 只发布在本机回环地址 | 按 [08 §3.2](08-deployment-operations.md) 观察来源地址后调整；8081 的发布方式见 [08 §6.1](08-deployment-operations.md) |
-| 登录页能打开，点登录返回 `403` | `admin.public_url` 与浏览器地址栏的地址不一致 | 改成地址栏中的地址，或在 `private` 模式下删掉这一项，然后 `dc restart obsync` |
+| 登录页能打开，点登录返回 `403` | `admin.public_url` 与浏览器地址栏的地址不一致 | 改成地址栏中的地址，或在 `private` 模式下删掉这一项，然后 `docker compose restart obsync` |
 | 返回 `421` | `public` 模式下请求没有经过可信的 HTTPS 代理 | 检查 `admin.trusted_proxies` 与代理的 `X-Forwarded-Proto` |
 
 ---
@@ -120,10 +115,10 @@ curl -s -o /dev/null -w 'admin %{http_code}\n' http://127.0.0.1:8081/
 也可以用命令行（适合脚本或排障）：
 
 ```sh
-obsync user create alice
-obsync vault create Notes --user alice
-obsync device create "Alice Mac" --vault Notes --user alice
-obsync vault list        # STATE 为 ready 后即可同步
+./obsync user create alice
+./obsync vault create Notes --user alice
+./obsync device create "Alice Mac" --vault Notes --user alice
+./obsync vault list        # STATE 为 ready 后即可同步
 ```
 
 `device create` 输出 LiveSync 需要的四项：URI、Username（login）、Password（token）、Database name。token 只显示一次。
@@ -137,7 +132,7 @@ obsync vault list        # STATE 为 ready 后即可同步
 在控制台的设备详情中点“轮换令牌”，或者用命令行：
 
 ```sh
-obsync device rotate-token <login>
+./obsync device rotate-token <login>
 ```
 
 旧 token 立即失效。把新 token 填入该设备的连接配置。
@@ -230,7 +225,7 @@ obsync device rotate-token <login>
 
 保护机制：仓库已有数据时，设备不能清空它，避免内容不全的设备抹掉所有笔记（见 [04 §4.6](04-sync-plane.md)）。确需重建时：
 
-1. 管理员重置仓库（删除服务器数据，设备凭据不变）：`obsync vault reset <仓库名> --yes`。
+1. 管理员重置仓库（删除服务器数据，设备凭据不变）：`./obsync vault reset <仓库名> --yes`。
 2. 在保存着完整笔记的设备上执行 §4.1。
 3. 其他设备执行 `Fetch`。
 
@@ -319,21 +314,21 @@ Obsidian 找不到上次的 vault 文件夹，与 LiveSync 无关：
 
 ## 7. 排障命令
 
-在服务器上执行，用于确认 obsync 状态和设备请求情况。命令中的 `dc`、`obsync` 是本页开头定义的简写。
+在服务器的 `deploy/` 目录执行，用于确认 obsync 状态和设备请求情况。
 
 ### 7.1 服务状态与启动日志
 
 ```sh
-dc ps
-dc logs --since 10m obsync | grep -E "obsync started|CouchDB is ready|WARN|ERROR"
-obsync vault list
-obsync device list
+docker compose ps
+docker compose logs --since 10m obsync | grep -E "obsync started|CouchDB is ready|WARN|ERROR"
+./obsync vault list
+./obsync device list
 ```
 
 ### 7.2 按"方法 + 路由 + 状态码"统计设备请求
 
 ```sh
-dc logs --since 15m obsync | grep "request completed" \
+docker compose logs --since 15m obsync | grep "request completed" \
   | sed -nE 's/.*method=([A-Z]+).*route="([a-z_]+)".*status=([0-9]+).*/\1 \2 \3/p' | sort | uniq -c
 ```
 
@@ -342,7 +337,7 @@ dc logs --since 15m obsync | grep "request completed" \
 ### 7.3 只看被拒绝的请求
 
 ```sh
-dc logs --since 30m obsync | grep "status=403" \
+docker compose logs --since 30m obsync | grep "status=403" \
   | sed -nE 's/.*method=([A-Z]+).*route="([a-z_]+)".*/\1 \2/p' | sort | uniq -c
 ```
 

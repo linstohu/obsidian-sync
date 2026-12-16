@@ -133,7 +133,7 @@ LiveSync 的"用本机覆盖服务器"（`Overwrite Server Data with This Device
 - 判断用存储账号读取 `_all_docs?limit=3`；CouchDB 管理员凭据不进入同步面，删除与重建只由调和器执行（安全约束 4、11）。
 - `_local` 文档（检查点、锁定标记、同步参数）不出现在 `_all_docs` 中，不算数据；已删除的文档也不算。
 - 判断与重置之间存在极短的竞争窗口：另一台设备恰好在这期间上传的数据会随重置一起删除。只有多台设备同时初始化同一个空仓库时才可能发生。
-- 有数据的仓库由管理员重置（命令行 `obsync vault reset <仓库> --yes`，之后是控制台），之后仓库为空，设备即可执行"覆盖"。这一步是有意的人工确认点。
+- 有数据的仓库由管理员重置（控制台的仓库维护页，或命令行 `./obsync vault reset <仓库> --yes`，见 [08 §4](08-deployment-operations.md)），之后仓库为空，设备即可执行"覆盖"。这一步是有意的人工确认点。
 - 成功的重置写审计 `vault.reset`（发起者为设备），并经过 `vault.state_changed`（`resetting → ready`）。
 
 ## 5. 转发

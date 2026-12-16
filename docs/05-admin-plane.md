@@ -205,7 +205,7 @@
 - 被标记为必须修改密码的管理员登录后，除修改密码、登出与 `GET /api/auth/me` 外的所有管理 API 都返回 `403 {"error":{"code":"password_change_required"}}`，控制台直接进入修改密码页面。
 - 一旦存在管理员，初始管理员配置在之后的启动中被忽略，日志中给出告警，建议从环境中移除。
 - 创建初始管理员写入审计（`admin.created`，操作者为 `system`），审计中只记录密码来源（生成 / 设定），不记录密码。
-- 忘记密码：在主机上执行 `obsync admin reset-password <用户名>`，同时使该管理员的所有会话失效。
+- 忘记密码：在主机的 `deploy/` 目录执行 `./obsync admin reset-password <用户名>`（[08 §4](08-deployment-operations.md)），同时使该管理员的所有会话失效。
 
 ## 7. CouchDB 运维
 
