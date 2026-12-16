@@ -107,6 +107,8 @@ obsync device rotate-token <login>
 
 没有从其他设备导出的 Setup URI 时，不要选 `Use a Setup URI`。
 
+从控制台添加设备时，可以用手机相机扫描向导中的二维码并在 Obsidian 中打开（电脑上直接点"在这台电脑的 Obsidian 中打开"），插件会列出要导入的连接设置请你确认，确认后再按下文选择覆盖或拉取。扫码无反应时（插件版本过旧），照下表手动填写。
+
 远端类型选 **CouchDB**：
 
 | 字段 | 填写 |

@@ -1,7 +1,14 @@
 import { zodResolver } from "@hookform/resolvers/zod";
 import { useInfiniteQuery, useQuery } from "@tanstack/react-query";
 import { Link, useNavigate } from "@tanstack/react-router";
-import { ChevronDownIcon, CircleAlertIcon, PencilIcon, RefreshCwIcon } from "lucide-react";
+import {
+  ChevronDownIcon,
+  CircleAlertIcon,
+  MonitorSmartphoneIcon,
+  PencilIcon,
+  PlusIcon,
+  RefreshCwIcon,
+} from "lucide-react";
 import { type ReactNode, useState } from "react";
 import { useForm } from "react-hook-form";
 import { useTranslation } from "react-i18next";
@@ -14,7 +21,6 @@ import { ErrorAlert } from "@/components/error-alert";
 import { EmptyState, LoadMore } from "@/components/list-parts";
 import { PageHeader } from "@/components/page-header";
 import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert";
-import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Collapsible, CollapsibleContent, CollapsibleTrigger } from "@/components/ui/collapsible";
@@ -30,11 +36,11 @@ import { Field, FieldGroup, FieldLabel } from "@/components/ui/field";
 import { Input } from "@/components/ui/input";
 import { Separator } from "@/components/ui/separator";
 import { Skeleton } from "@/components/ui/skeleton";
-import { Table, TableBody, TableCell, TableRow } from "@/components/ui/table";
 import { VaultState } from "@/components/vault-state";
 import { formatBytes, formatDateTime, formatRelative } from "@/lib/format";
 import { displayText } from "@/lib/rules";
 import { useAction } from "@/lib/use-action";
+import { DeviceTable } from "./devices";
 import { useUsersBrief } from "./vaults";
 
 type Vault = Schemas["VaultView"];
@@ -105,12 +111,22 @@ function RenameDialog({ vault }: { vault: Vault }) {
 
 function Devices({ vault }: { vault: Vault }) {
   const { t } = useTranslation();
+  const users = useUsersBrief();
   const devices = useInfiniteQuery(devicesListQuery({ vaultId: vault.id }));
   const rows = devices.data?.pages.flatMap((page) => page.items) ?? [];
+  const add = (
+    <Button asChild variant="outline" size="sm" disabled={vault.state !== "ready"}>
+      <Link to="/devices/new" search={{ vault: vault.id }}>
+        <PlusIcon />
+        {t("devices.add")}
+      </Link>
+    </Button>
+  );
   return (
     <Card>
-      <CardHeader>
+      <CardHeader className="flex flex-row items-center justify-between">
         <CardTitle>{t("vaults.devices")}</CardTitle>
+        {vault.state === "ready" && rows.length > 0 && add}
       </CardHeader>
       <CardContent>
         {devices.isPending ? (
@@ -118,32 +134,13 @@ function Devices({ vault }: { vault: Vault }) {
         ) : devices.isError ? (
           <ErrorAlert error={devices.error} />
         ) : rows.length === 0 ? (
-          <EmptyState message={t("vaults.noDevices")} />
+          <EmptyState
+            message={t("vaults.noDevices")}
+            action={vault.state === "ready" ? add : undefined}
+          />
         ) : (
           <>
-            <Table>
-              <TableBody>
-                {rows.map((device) => (
-                  <TableRow key={device.id}>
-                    <TableCell className="font-medium">{device.name}</TableCell>
-                    <TableCell className="font-mono text-xs">{device.login}</TableCell>
-                    <TableCell>
-                      {device.online && (
-                        <Badge variant="secondary">
-                          <span className="size-2 rounded-full bg-emerald-500" />
-                          {t("common.online")}
-                        </Badge>
-                      )}
-                    </TableCell>
-                    <TableCell className="text-right text-muted-foreground">
-                      {device.last_seen_at
-                        ? formatRelative(device.last_seen_at)
-                        : t("common.never")}
-                    </TableCell>
-                  </TableRow>
-                ))}
-              </TableBody>
-            </Table>
+            <DeviceTable devices={rows} showVault={false} showOwner={!users.single} />
             <LoadMore {...devices} />
           </>
         )}
@@ -320,6 +317,19 @@ export function VaultDetailPage({ vaultId }: { vaultId: string }) {
             >
               <RefreshCwIcon />
               {t("vaults.retry")}
+            </Button>
+          </AlertDescription>
+        </Alert>
+      )}
+      {vault.state === "ready" && vault.devices === 0 && (
+        <Alert>
+          <MonitorSmartphoneIcon />
+          <AlertTitle>{t("vaults.addFirstDevice")}</AlertTitle>
+          <AlertDescription>
+            <Button asChild size="sm" className="mt-2">
+              <Link to="/devices/new" search={{ vault: vault.id }}>
+                {t("devices.add")}
+              </Link>
             </Button>
           </AlertDescription>
         </Alert>

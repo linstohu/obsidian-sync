@@ -7,6 +7,7 @@ import {
   LibraryIcon,
   LogOutIcon,
   type LucideIcon,
+  MonitorSmartphoneIcon,
   TriangleAlertIcon,
   UserCogIcon,
   UsersIcon,
@@ -49,7 +50,7 @@ import { LANGUAGES, type Language } from "@/i18n/resources";
 import { useUsersBrief } from "@/pages/vaults";
 
 type NavItem = {
-  to: "/" | "/users" | "/vaults" | "/settings/account";
+  to: "/" | "/users" | "/vaults" | "/devices" | "/settings/account";
   label: string;
   icon: LucideIcon;
 };
@@ -204,6 +205,7 @@ export function Shell() {
                 ? []
                 : [{ to: "/users" as const, label: t("nav.users"), icon: UsersIcon }]),
               { to: "/vaults", label: t("nav.vaults"), icon: LibraryIcon },
+              { to: "/devices", label: t("nav.devices"), icon: MonitorSmartphoneIcon },
             ]}
           />
           <NavGroup

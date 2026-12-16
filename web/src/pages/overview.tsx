@@ -306,6 +306,11 @@ function Checklist({ overview }: { overview: Overview }) {
                   </span>
                   <span className="text-sm text-muted-foreground">{step.body}</span>
                 </div>
+                {step.key === "device" && !step.done && overview.vaults.total > 0 && (
+                  <Button asChild size="sm" className="ml-auto self-center">
+                    <Link to="/devices/new">{t("devices.add")}</Link>
+                  </Button>
+                )}
                 {step.key === "vault" && !step.done && (
                   <CreateVaultDialog
                     trigger={

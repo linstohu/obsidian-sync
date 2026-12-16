@@ -13,6 +13,9 @@ import { loadMe, meQuery } from "@/auth/session";
 import { Toaster } from "@/components/ui/sonner";
 import { TooltipProvider } from "@/components/ui/tooltip";
 import { AccountPage } from "@/pages/account";
+import { DeviceDetailPage } from "@/pages/device-detail";
+import { NewDevicePage } from "@/pages/device-new";
+import { DevicesPage, validateDeviceSearch } from "@/pages/devices";
 import { LoginPage, safeRedirect } from "@/pages/login";
 import { OverviewPage } from "@/pages/overview";
 import { ForcedPasswordPage } from "@/pages/password";
@@ -116,6 +119,30 @@ const vaultRoute = createRoute({
     return <VaultDetailPage vaultId={vaultRoute.useParams().vaultId} />;
   },
 });
+const devicesRoute = createRoute({
+  getParentRoute: () => appRoute,
+  path: "/devices",
+  validateSearch: validateDeviceSearch,
+  component: function Devices() {
+    return <DevicesPage search={devicesRoute.useSearch()} />;
+  },
+});
+const newDeviceRoute = createRoute({
+  getParentRoute: () => appRoute,
+  path: "/devices/new",
+  validateSearch: (search: Record<string, unknown>): { vault?: string } =>
+    typeof search.vault === "string" ? { vault: search.vault } : {},
+  component: function NewDevice() {
+    return <NewDevicePage vaultId={newDeviceRoute.useSearch().vault} />;
+  },
+});
+const deviceRoute = createRoute({
+  getParentRoute: () => appRoute,
+  path: "/devices/$deviceId",
+  component: function Device() {
+    return <DeviceDetailPage deviceId={deviceRoute.useParams().deviceId} />;
+  },
+});
 const accountRoute = createRoute({
   getParentRoute: () => appRoute,
   path: "/settings/account",
@@ -126,7 +153,17 @@ export const router = createRouter({
   routeTree: rootRoute.addChildren([
     loginRoute,
     passwordRoute,
-    appRoute.addChildren([homeRoute, usersRoute, userRoute, vaultsRoute, vaultRoute, accountRoute]),
+    appRoute.addChildren([
+      homeRoute,
+      usersRoute,
+      userRoute,
+      vaultsRoute,
+      vaultRoute,
+      devicesRoute,
+      newDeviceRoute,
+      deviceRoute,
+      accountRoute,
+    ]),
   ]),
   context: { queryClient },
   defaultPreload: "intent",

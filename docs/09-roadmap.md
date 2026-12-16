@@ -49,7 +49,7 @@
 | LiveSync 实际调用的端点与查询参数全集 | 校准请求范围白名单。已按 LiveSync 源码与 PouchDB 9 端到端测试校准，并经真实插件（桌面端与移动端的拉取、实时同步）验收；验收中补充了 `_changes` 的 `revs`（见 [04 §4.5](04-sync-plane.md)）。以后新出现的被拒参数会以 `unsupported query parameter` 记入日志 | M1 |
 | LiveSync 是否访问 `/`、`/_session`、`/_node/_local/_config`，以及被拒绝时的表现 | 已确认：PouchDB 复制前读取 `GET /`，改为返回最小兼容响应（[04 §4.5](04-sync-plane.md)）；`/_node/_local/_config` 只由可选的配置检查面板访问，继续拒绝；不访问 `/_session` | M1 |
 | LiveSync 对 `401`、`429`、`502`、`503` 与 `Retry-After` 的处理 | 失败预算与熔断的实际体验 | M1 / M4 |
-| LiveSync Setup URI 的编码格式 | 二维码能否直接导入配置；否则只编码连接信息文本 | M3 |
+| LiveSync Setup URI 的编码格式 | 已确认：LiveSync 除加密的 Setup URI（`settings=`，需要口令，加密算法在 0.25.2 改变且与旧版不兼容）外，还接受**设置二维码**链接 `obsidian://setuplivesync?settingsQR=`，内容是按插件 `KeyIndexOfSettings` 排列、用 `encodeAnyArray`（npm `octagonal-wheels`）编码的数组，不加密。控制台二维码采用后者，只填远端类型与四项连接信息（[06 §3.3](06-admin-console.md)），编码由单元测试对照插件自带的解码器验证。待真实插件扫码验收；不支持 `settingsQR` 的旧版插件改为手动填写 | M3 |
 | `_bulk_docs` 流式检查 `_id` 的性能 | 是否需要调整检查方式 | M1 |
 | 参考 compose 整体启动（入口脚本与 `tini` 路径已在 3.5.3 镜像中确认；入口脚本以 root 读取共享卷后再降权） | 参考 compose 中“等待 obsync 生成密码”的启动方式能否成立 | M5 |
 

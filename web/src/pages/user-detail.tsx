@@ -159,6 +159,7 @@ export function UserDetailPage({ userId }: { userId: string }) {
   const remove = useAction({
     run: () => call(api.DELETE("/api/users/{id}", { params: { path: { id: userId } } })),
     invalidates: [["users"], ["overview"]],
+    leaves: true,
     onSuccess: async () => {
       toast.success(t("users.deleted"));
       await navigate({ to: "/users" });
