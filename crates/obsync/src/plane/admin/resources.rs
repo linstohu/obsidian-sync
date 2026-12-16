@@ -4,7 +4,7 @@
 //! Writes change only the desired state in the control store; the
 //! reconciler is asked to act on vault changes right away.
 
-use std::sync::Arc;
+use std::{sync::Arc, time::Duration};
 
 use axum::{
     Extension, Json,
@@ -28,14 +28,14 @@ use crate::{
         vault::VaultState,
     },
     service::{
-        Page,
+        Actor, Page, ServiceError,
         admin_auth::Session,
         admins,
         devices::{self, DeviceSpec, DeviceUpdate, IssuedDevice},
         users::{self, UserUpdate},
         vaults,
     },
-    store::{AdminRow, DeviceFilter, DeviceSummary, UserSummary, VaultSummary},
+    store::{AdminRow, DeviceFilter, DeviceSummary, StorageAccountView, UserSummary, VaultSummary},
 };
 
 /// A device counts as online when seen within this window. Activity is
@@ -255,6 +255,8 @@ pub struct VaultStats {
     file_size: Option<u64>,
     /// Bytes of live data.
     active_size: Option<u64>,
+    /// Compaction is in progress.
+    compact_running: Option<bool>,
 }
 
 #[derive(Debug, Serialize, utoipa::ToSchema)]
@@ -290,6 +292,7 @@ fn stats_from(info: &Value) -> VaultStats {
         doc_del_count: number("/doc_del_count"),
         file_size: number("/sizes/file"),
         active_size: number("/sizes/active"),
+        compact_running: info.pointer("/compact_running").and_then(Value::as_bool),
     }
 }
 
@@ -417,6 +420,127 @@ pub async fn reconcile_vault(
     let vault = vaults::get(&state.store, &id).await?;
     state.reconcile(&id);
     Ok((StatusCode::ACCEPTED, Json(VaultView { vault, stats: None })).into_response())
+}
+
+/// Longest wait for a compaction to finish before giving up on recording it.
+const COMPACTION_WATCH: Duration = Duration::from_secs(30 * 60);
+const COMPACTION_POLL: Duration = Duration::from_secs(2);
+
+#[utoipa::path(post, path = "/api/vaults/{id}/compact", tag = "vaults", params(("id" = String, Path, description = "Vault ID")), responses((status = 202, description = "Compacting", body = VaultView), (status = "default", description = "Error", body = ErrorBody)))]
+pub async fn compact_vault(
+    State(state): State<Arc<AdminState>>,
+    context: Context,
+    Extension(session): Extension<Session>,
+    Path(id): Path<String>,
+) -> ApiResult<Response> {
+    let vault = vaults::get(&state.store, &id).await?;
+    if !matches!(
+        VaultState::parse(&vault.state),
+        Some(VaultState::Ready | VaultState::Disabled)
+    ) {
+        return Err(ApiError::from(ServiceError::Refused {
+            code: "vault_state",
+            message: format!(
+                "vault `{}` is {}; cannot compact it",
+                vault.name, vault.state
+            ),
+        }));
+    }
+    let couch = state
+        .runtime
+        .couch
+        .clone()
+        .ok_or_else(|| ApiError::from(ServiceError::Unavailable("CouchDB")))?;
+    let couch_error = |error: crate::couch::CouchError| {
+        tracing::warn!(%error, vault = id, "compaction could not start");
+        ApiError::from(ServiceError::Unavailable("CouchDB"))
+    };
+    let info = couch
+        .db_info(&vault.couch_db)
+        .await
+        .map_err(couch_error)?
+        .ok_or_else(|| ApiError::from(ServiceError::Unavailable("CouchDB")))?;
+    let before = stats_from(&info);
+    if before.compact_running == Some(true) {
+        return Err(ApiError::from(ServiceError::Conflict(
+            "compaction is already running".to_owned(),
+        )));
+    }
+    couch.compact(&vault.couch_db).await.map_err(couch_error)?;
+
+    // Record the result once CouchDB is done, without holding the request.
+    let store = state.store.clone();
+    let db = vault.couch_db.clone();
+    let vault_id = vault.id.clone();
+    let admin_id = session.admin_id.clone();
+    let ip = context.ip.clone();
+    let request_id = context.request_id.clone();
+    tokio::spawn(async move {
+        let started = tokio::time::Instant::now();
+        let after = loop {
+            tokio::time::sleep(COMPACTION_POLL).await;
+            match couch.db_info(&db).await {
+                Ok(Some(info)) if info.pointer("/compact_running") != Some(&Value::Bool(true)) => {
+                    break Some(stats_from(&info));
+                }
+                Ok(None) => break None,
+                _ if started.elapsed() > COMPACTION_WATCH => break None,
+                _ => {}
+            }
+        };
+        let Some(after) = after else {
+            tracing::warn!(vault = vault_id, "compaction result not recorded");
+            return;
+        };
+        let actor = Actor::Admin {
+            id: &admin_id,
+            ip: Some(&ip),
+            request_id: request_id.as_deref(),
+        };
+        let audit = actor
+            .audit("vault.compacted")
+            .target("vault", &vault_id)
+            .detail(serde_json::json!({
+                "file_size_before": before.file_size,
+                "file_size_after": after.file_size,
+            }));
+        if let Err(error) = store.append_audit(&audit).await {
+            tracing::error!(%error, "failed to record a compaction");
+        }
+    });
+
+    let mut view = with_stats(&state, vault).await;
+    if let Some(stats) = view.stats.as_mut() {
+        stats.compact_running = Some(true);
+    }
+    Ok((StatusCode::ACCEPTED, Json(view)).into_response())
+}
+
+#[utoipa::path(get, path = "/api/vaults/{id}/storage-accounts", tag = "vaults", params(("id" = String, Path, description = "Vault ID")), responses((status = 200, body = Vec<StorageAccountView>), (status = "default", description = "Error", body = ErrorBody)))]
+pub async fn storage_accounts(
+    State(state): State<Arc<AdminState>>,
+    Path(id): Path<String>,
+) -> ApiResult<Json<Vec<StorageAccountView>>> {
+    Ok(Json(vaults::storage_accounts(&state.store, &id).await?))
+}
+
+#[utoipa::path(post, path = "/api/vaults/{id}/storage-accounts/{account_id}/rotate", tag = "vaults", params(("id" = String, Path, description = "Vault ID"), ("account_id" = String, Path, description = "Storage account ID")), responses((status = 202, description = "Rotation underway", body = Vec<StorageAccountView>), (status = "default", description = "Error", body = ErrorBody)))]
+pub async fn rotate_storage_account(
+    State(state): State<Arc<AdminState>>,
+    context: Context,
+    Extension(session): Extension<Session>,
+    Path((id, account_id)): Path<(String, String)>,
+) -> ApiResult<Response> {
+    let accounts = vaults::rotate_storage_account(
+        &state.store,
+        &state.runtime.master_key,
+        context.actor(&session.admin_id),
+        &id,
+        &account_id,
+    )
+    .await?;
+    state.reconcile(&id);
+    Ok((StatusCode::ACCEPTED, Json(accounts)).into_response())
 }
 
 #[derive(Debug, Deserialize, utoipa::ToSchema)]

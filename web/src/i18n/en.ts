@@ -179,6 +179,9 @@ export const en = {
     vault_reset_refused: "Vault reset refused",
     vault_state_changed: "Vault state changed",
     vault_updated: "Vault renamed to {{subject}}",
+    vault_compacted: "Vault compacted",
+    storage_account_rotation_requested: "Storage account rotation requested",
+    storage_account_rotated: "Storage account rotated",
     unknown: "{{action}}",
   },
   actors: {
@@ -267,6 +270,21 @@ export const en = {
     resetSteps:
       "Afterwards: on one device, run “Overwrite remote” in Self-hosted LiveSync; then let the other devices fetch again.",
     resetStarted: "Reset started.",
+    compact: "Compact",
+    compactBody:
+      "Reclaims disk space taken by old revisions and deleted notes. Sync keeps working meanwhile.",
+    compacting: "Compacting…",
+    compactStarted: "Compaction started.",
+    accounts: "Storage accounts",
+    accountsBody:
+      "obsync forwards sync to CouchDB with this account. Devices never see it, so rotating it changes nothing on them.",
+    accountState_active: "In use",
+    accountState_pending: "Being created…",
+    accountState_retiring: "Replaced; removed at {{time}}",
+    accountDevices_one: "{{count}} device",
+    accountDevices_other: "{{count}} devices",
+    rotate: "Rotate",
+    rotateStarted: "Rotation started. Devices move to the new account without interruption.",
     delete: "Delete vault",
     deleteBody_one: "Deletes the vault, its data ({{size}}) and its {{count}} device.",
     deleteBody_other: "Deletes the vault, its data ({{size}}) and its {{count}} devices.",

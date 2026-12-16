@@ -599,6 +599,28 @@ async fn admin_manages_users_vaults_and_devices() {
     assert!(json_field(&device, "password").starts_with("obs_"));
     let device_id = json_field(&device, "id");
 
+    // The storage account is listed without its password; maintenance waits
+    // until the vault is ready.
+    let accounts = call(
+        "GET",
+        format!("/api/vaults/{vault_id}/storage-accounts"),
+        None,
+    )
+    .await;
+    assert_eq!(status(&accounts), 200, "{accounts}");
+    assert!(accounts.contains(r#""state":"active""#), "{accounts}");
+    assert!(accounts.contains(r#""devices":1"#), "{accounts}");
+    assert!(!accounts.contains("password"), "{accounts}");
+    let account_id = json_field(&accounts, "id");
+    for path in [
+        format!("/api/vaults/{vault_id}/storage-accounts/{account_id}/rotate"),
+        format!("/api/vaults/{vault_id}/compact"),
+    ] {
+        let refused = call("POST", path, None).await;
+        assert_eq!(status(&refused), 409, "{refused}");
+        assert!(refused.contains(r#""code":"vault_state""#), "{refused}");
+    }
+
     // The token is never shown again.
     let shown = call("GET", format!("/api/devices/{device_id}"), None).await;
     assert_eq!(status(&shown), 200, "{shown}");

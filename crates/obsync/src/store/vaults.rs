@@ -66,6 +66,30 @@ pub struct StorageAccountRow {
     pub password_enc: Vec<u8>,
 }
 
+/// A storage account as the admin plane shows it; never the password.
+#[derive(Debug, Clone, sqlx::FromRow, serde::Serialize, utoipa::ToSchema)]
+pub struct StorageAccountView {
+    pub id: String,
+    pub username: String,
+    /// `active`, `pending` (rotation underway) or `retiring` (replaced;
+    /// removed after `retire_after`).
+    pub state: String,
+    pub created_at: i64,
+    /// When this account took over from the one it replaced.
+    pub rotated_at: Option<i64>,
+    pub replaces: Option<String>,
+    pub retire_after: Option<i64>,
+    pub devices: i64,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum RotationRequest {
+    Requested,
+    NotFound,
+    /// The account is not active, or a replacement is already pending.
+    InProgress,
+}
+
 impl Store {
     /// Inserts a vault in the `provisioning` state together with its first
     /// storage account; the reconciler creates the CouchDB side.
@@ -227,6 +251,73 @@ impl Store {
         Ok(true)
     }
 
+    /// A vault's storage accounts for the admin plane, oldest first.
+    pub async fn storage_account_views(
+        &self,
+        vault_id: &str,
+    ) -> Result<Vec<StorageAccountView>, StoreError> {
+        Ok(sqlx::query_as(
+            "SELECT s.id, s.username, s.state, s.created_at, s.rotated_at, s.replaces, \
+             s.retire_after, \
+             (SELECT COUNT(*) FROM devices d WHERE d.storage_account_id = s.id) AS devices \
+             FROM storage_accounts s WHERE s.vault_id = ? ORDER BY s.created_at, s.id",
+        )
+        .bind(vault_id)
+        .fetch_all(self.pool())
+        .await?)
+    }
+
+    /// Records the replacement of `old_id` by `account` (`pending`); the
+    /// reconciler finishes it (docs/05 §7.2).
+    pub async fn request_rotation(
+        &self,
+        vault_id: &str,
+        old_id: &str,
+        account: &NewStorageAccount<'_>,
+        audit_record: &AuditRecord<'_>,
+    ) -> Result<RotationRequest, StoreError> {
+        let mut tx = self.pool().begin().await?;
+        let state: Option<String> =
+            sqlx::query_scalar("SELECT state FROM storage_accounts WHERE id = ? AND vault_id = ?")
+                .bind(old_id)
+                .bind(vault_id)
+                .fetch_optional(&mut *tx)
+                .await?;
+        match state.as_deref() {
+            None => return Ok(RotationRequest::NotFound),
+            Some("active") => {}
+            Some(_) => return Ok(RotationRequest::InProgress),
+        }
+        let underway: i64 = sqlx::query_scalar(
+            "SELECT COUNT(*) FROM storage_accounts WHERE replaces = ? AND state = 'pending'",
+        )
+        .bind(old_id)
+        .fetch_one(&mut *tx)
+        .await?;
+        if underway > 0 {
+            return Ok(RotationRequest::InProgress);
+        }
+        sqlx::query(
+            "INSERT INTO storage_accounts \
+             (id, vault_id, username, password_enc, created_at, state, replaces) \
+             VALUES (?, ?, ?, ?, ?, 'pending', ?)",
+        )
+        .bind(account.id)
+        .bind(vault_id)
+        .bind(account.username)
+        .bind(account.password_enc)
+        .bind(now_ms())
+        .bind(old_id)
+        .execute(&mut *tx)
+        .await
+        .map_err(|error| {
+            conflict_or(error, || format!("storage account `{}`", account.username))
+        })?;
+        audit::append(&mut tx, audit_record).await?;
+        tx.commit().await?;
+        Ok(RotationRequest::Requested)
+    }
+
     /// The vault's oldest storage account, used by default for new devices.
     pub async fn default_storage_account(
         &self,
@@ -234,7 +325,7 @@ impl Store {
     ) -> Result<Option<StorageAccountRow>, StoreError> {
         Ok(sqlx::query_as(
             "SELECT id, vault_id, username, password_enc FROM storage_accounts \
-             WHERE vault_id = ? ORDER BY created_at, id LIMIT 1",
+             WHERE vault_id = ? AND state = 'active' ORDER BY created_at, id LIMIT 1",
         )
         .bind(vault_id)
         .fetch_optional(self.pool())

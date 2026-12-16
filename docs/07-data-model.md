@@ -82,7 +82,12 @@ CREATE TABLE storage_accounts (
   username      TEXT NOT NULL UNIQUE,         -- sa_<短 ID>
   password_enc  BLOB NOT NULL,                -- nonce(24) || XChaCha20-Poly1305 密文
   created_at    INTEGER NOT NULL,
-  rotated_at    INTEGER
+  rotated_at    INTEGER,
+  -- active：设备正在使用；pending：轮换中的新账号，调和器建好并验证后接替旧账号；
+  -- retiring：已被接替，宽限期（retire_after）后从 CouchDB 与控制存储中删除
+  state         TEXT NOT NULL DEFAULT 'active' CHECK (state IN ('active','pending','retiring')),
+  replaces      TEXT,                         -- pending 账号接替的账号 ID
+  retire_after  INTEGER                       -- retiring 账号的删除时间
 );
 
 -- 设备

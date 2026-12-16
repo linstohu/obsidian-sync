@@ -1470,6 +1470,47 @@
         }
       }
     },
+    "/api/vaults/{id}/compact": {
+      "post": {
+        "tags": [
+          "vaults"
+        ],
+        "operationId": "compact_vault",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "description": "Vault ID",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "202": {
+            "description": "Compacting",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/VaultView"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/vaults/{id}/reconcile": {
       "post": {
         "tags": [
@@ -1534,6 +1575,102 @@
               "application/json": {
                 "schema": {
                   "$ref": "#/components/schemas/VaultView"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/vaults/{id}/storage-accounts": {
+      "get": {
+        "tags": [
+          "vaults"
+        ],
+        "operationId": "storage_accounts",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "description": "Vault ID",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "array",
+                  "items": {
+                    "$ref": "#/components/schemas/StorageAccountView"
+                  }
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/vaults/{id}/storage-accounts/{account_id}/rotate": {
+      "post": {
+        "tags": [
+          "vaults"
+        ],
+        "operationId": "rotate_storage_account",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "description": "Vault ID",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "account_id",
+            "in": "path",
+            "description": "Storage account ID",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "202": {
+            "description": "Rotation underway",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "array",
+                  "items": {
+                    "$ref": "#/components/schemas/StorageAccountView"
+                  }
                 }
               }
             }
@@ -2719,6 +2856,58 @@
           "disabled"
         ]
       },
+      "StorageAccountView": {
+        "type": "object",
+        "description": "A storage account as the admin plane shows it; never the password.",
+        "required": [
+          "id",
+          "username",
+          "state",
+          "created_at",
+          "devices"
+        ],
+        "properties": {
+          "created_at": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "devices": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "id": {
+            "type": "string"
+          },
+          "replaces": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "retire_after": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64"
+          },
+          "rotated_at": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64",
+            "description": "When this account took over from the one it replaced."
+          },
+          "state": {
+            "type": "string",
+            "description": "`active`, `pending` (rotation underway) or `retiring` (replaced;\nremoved after `retire_after`)."
+          },
+          "username": {
+            "type": "string"
+          }
+        }
+      },
       "SystemView": {
         "type": "object",
         "required": [
@@ -2930,6 +3119,13 @@
             "format": "int64",
             "description": "Bytes of live data.",
             "minimum": 0
+          },
+          "compact_running": {
+            "type": [
+              "boolean",
+              "null"
+            ],
+            "description": "Compaction is in progress."
           },
           "doc_count": {
             "type": [

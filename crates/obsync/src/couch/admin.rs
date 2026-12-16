@@ -232,6 +232,19 @@ impl CouchAdmin {
         }
     }
 
+    /// `POST /{db}/_compact`: starts compaction; CouchDB runs it in the
+    /// background and reports `compact_running` in [`Self::db_info`].
+    pub async fn compact(&self, db: &str) -> Result<(), CouchError> {
+        let path = [db, "_compact"];
+        let response = self
+            .call(Method::POST, &path, Some(&serde_json::json!({})))
+            .await?;
+        match response.status {
+            StatusCode::OK | StatusCode::ACCEPTED => Ok(()),
+            _ => Err(Self::unexpected(&Method::POST, &path, &response)),
+        }
+    }
+
     /// Writes a document; test helper.
     #[cfg(test)]
     pub(crate) async fn put_doc(

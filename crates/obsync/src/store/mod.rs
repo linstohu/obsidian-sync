@@ -33,12 +33,15 @@ pub use devices::{
     DeviceSummary, NewDevice,
 };
 pub use overview::{DeviceCounts, DeviceSnapshot, VaultCounts, VaultSnapshot};
-pub use reconcile::VaultTarget;
+pub use reconcile::{AccountTarget, VaultTarget};
 pub use sessions::{
     AdminCredentials, LoginRecorded, NewSession, SessionDigest, SessionListing, SessionRow,
 };
 pub use users::{NewUser, UserChanges, UserDeletion, UserRow, UserSummary};
-pub use vaults::{NewStorageAccount, NewVault, StorageAccountRow, VaultRow, VaultSummary};
+pub use vaults::{
+    NewStorageAccount, NewVault, RotationRequest, StorageAccountRow, StorageAccountView, VaultRow,
+    VaultSummary,
+};
 
 static MIGRATOR: Migrator = sqlx::migrate!("./migrations");
 
@@ -353,8 +356,8 @@ mod tests {
     async fn fresh_store_gets_full_schema_without_snapshot() {
         let dir = tempfile::tempdir().unwrap();
         let (store, report) = open_in(dir.path()).await;
-        assert_eq!(report.applied, vec![1]);
-        assert_eq!(report.version, 1);
+        assert_eq!(report.applied, vec![1, 2]);
+        assert_eq!(report.version, 2);
         assert_eq!(report.snapshot, None);
         assert_eq!(
             tables(&store).await,
@@ -430,7 +433,7 @@ mod tests {
                 error,
                 StoreError::NewerSchema {
                     applied: 9999,
-                    supported: 1
+                    supported: 2
                 }
             ),
             "{error}"

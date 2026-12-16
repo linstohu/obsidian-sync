@@ -5,8 +5,9 @@ use zeroize::Zeroizing;
 use super::{ReconcileError, Reconciler};
 use crate::{
     couch::{Probe, Security},
+    domain::time::now_ms,
     domain::vault::{VaultState, storage_account_aad},
-    store::VaultTarget,
+    store::{ActorKind, AuditRecord, VaultTarget},
 };
 
 /// What reconciling a vault achieved.
@@ -31,6 +32,10 @@ pub enum Repair {
     CreatedAccount(String),
     ResetAccountPassword(String),
     RewroteSecurity,
+    /// A pending account took over from the one it replaces.
+    RotatedAccount(String),
+    /// A replaced account was removed after its grace period.
+    RemovedAccount(String),
 }
 
 impl std::fmt::Display for Repair {
@@ -41,6 +46,8 @@ impl std::fmt::Display for Repair {
             Self::CreatedAccount(name) => write!(f, "created storage account {name}"),
             Self::ResetAccountPassword(name) => write!(f, "reset password of {name}"),
             Self::RewroteSecurity => f.write_str("rewrote _security"),
+            Self::RotatedAccount(name) => write!(f, "switched devices to storage account {name}"),
+            Self::RemovedAccount(name) => write!(f, "removed retired storage account {name}"),
         }
     }
 }
@@ -48,9 +55,24 @@ impl std::fmt::Display for Repair {
 const PASSWORD_PROPAGATION_ATTEMPTS: u32 = 50;
 const PASSWORD_PROPAGATION_DELAY: std::time::Duration = std::time::Duration::from_millis(100);
 
+/// How long a replaced storage account keeps working, so that requests
+/// already sent with it (e.g. `_changes` long polls) can finish.
+const RETIRE_GRACE_MS: i64 = 2 * 60 * 1000;
+
 struct Account {
+    id: String,
     username: String,
     password: Zeroizing<String>,
+    state: String,
+    replaces: Option<String>,
+    retire_after: Option<i64>,
+}
+
+impl Account {
+    /// A replaced account whose grace period is over.
+    fn expired(&self, now: i64) -> bool {
+        self.state == "retiring" && self.retire_after.is_some_and(|at| at <= now)
+    }
 }
 
 impl Reconciler {
@@ -113,8 +135,12 @@ impl Reconciler {
                 let password = String::from_utf8(plain.to_vec())
                     .map_err(|_| crate::crypto::MasterKeyError::Open)?;
                 Ok(Account {
+                    id: row.id,
                     username: row.username,
                     password: Zeroizing::new(password),
+                    state: row.state,
+                    replaces: row.replaces,
+                    retire_after: row.retire_after,
                 })
             })
             .collect()
@@ -124,7 +150,12 @@ impl Reconciler {
     /// password, and `_security` grants exactly those accounts.
     async fn converge(&self, target: &VaultTarget) -> Result<Vec<Repair>, ReconcileError> {
         let db = target.couch_db.as_str();
-        let accounts = self.accounts(&target.id).await?;
+        let now = now_ms();
+        let (expired, accounts): (Vec<Account>, Vec<Account>) = self
+            .accounts(&target.id)
+            .await?
+            .into_iter()
+            .partition(|account| account.expired(now));
         let mut repairs = Vec::new();
 
         if self.couch.ensure_db(db).await? {
@@ -179,6 +210,39 @@ impl Reconciler {
                 account: account.username.clone(),
                 probe,
             });
+        }
+
+        // Every account now works: hand devices over to verified
+        // replacements (docs/05 §7.2).
+        for account in accounts.iter().filter(|a| a.state == "pending") {
+            let Some(old_id) = account.replaces.as_deref() else {
+                continue;
+            };
+            let replaced = accounts
+                .iter()
+                .find(|a| a.id == old_id)
+                .map_or("", |a| a.username.as_str());
+            let audit = AuditRecord::new(ActorKind::System, "storage_account.rotated")
+                .target("vault", &target.id)
+                .detail(serde_json::json!({
+                    "account": account.username,
+                    "replaced": replaced,
+                }));
+            if self
+                .store
+                .complete_rotation(&account.id, old_id, now + RETIRE_GRACE_MS, &audit)
+                .await?
+            {
+                repairs.push(Repair::RotatedAccount(account.username.clone()));
+            }
+        }
+
+        // `_security` above no longer lists expired accounts; remove them.
+        for account in &expired {
+            if self.store.remove_retired_account(&account.id).await? {
+                self.couch.delete_user(&account.username).await?;
+                repairs.push(Repair::RemovedAccount(account.username.clone()));
+            }
         }
         Ok(repairs)
     }

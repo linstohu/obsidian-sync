@@ -1,7 +1,19 @@
 //! Queries and transitions used by the reconciler.
 
-use super::{AuditRecord, StorageAccountRow, Store, StoreError, audit};
+use super::{AuditRecord, Store, StoreError, audit};
 use crate::domain::{time::now_ms, vault::VaultState};
+
+/// A storage account as the reconciler sees it (docs/05 §7.2).
+#[derive(Debug, Clone, sqlx::FromRow)]
+pub struct AccountTarget {
+    pub id: String,
+    pub username: String,
+    pub password_enc: Vec<u8>,
+    /// `active`, `pending` or `retiring`.
+    pub state: String,
+    pub replaces: Option<String>,
+    pub retire_after: Option<i64>,
+}
 
 /// What the reconciler needs to know about a vault.
 #[derive(Debug, Clone, sqlx::FromRow)]
@@ -13,14 +25,75 @@ pub struct VaultTarget {
 }
 
 impl Store {
-    /// Vaults whose state asks for work: provisioning, resetting, deleting.
+    /// Vaults that ask for work: provisioning, resetting or deleting, or
+    /// with a storage account rotation to finish or an old account to
+    /// remove.
     pub async fn pending_vaults(&self) -> Result<Vec<VaultTarget>, StoreError> {
         Ok(sqlx::query_as(
-            "SELECT id, couch_db, state, retry_count FROM vaults \
-             WHERE state IN ('provisioning', 'resetting', 'deleting') ORDER BY created_at",
+            "SELECT id, couch_db, state, retry_count FROM vaults v \
+             WHERE state IN ('provisioning', 'resetting', 'deleting') \
+                OR (state IN ('ready', 'disabled') AND EXISTS ( \
+                     SELECT 1 FROM storage_accounts s WHERE s.vault_id = v.id \
+                       AND (s.state = 'pending' \
+                            OR (s.state = 'retiring' AND s.retire_after <= ?)))) \
+             ORDER BY created_at",
         )
+        .bind(now_ms())
         .fetch_all(self.pool())
         .await?)
+    }
+
+    /// Hands the devices of `old_id` to the verified `new_id`, which becomes
+    /// active; `old_id` retires at `retire_after`.
+    pub async fn complete_rotation(
+        &self,
+        new_id: &str,
+        old_id: &str,
+        retire_after: i64,
+        audit_record: &AuditRecord<'_>,
+    ) -> Result<bool, StoreError> {
+        let mut tx = self.pool().begin().await?;
+        let promoted = sqlx::query(
+            "UPDATE storage_accounts SET state = 'active', replaces = NULL, rotated_at = ? \
+             WHERE id = ? AND state = 'pending'",
+        )
+        .bind(now_ms())
+        .bind(new_id)
+        .execute(&mut *tx)
+        .await?
+        .rows_affected();
+        if promoted == 0 {
+            return Ok(false);
+        }
+        sqlx::query("UPDATE devices SET storage_account_id = ? WHERE storage_account_id = ?")
+            .bind(new_id)
+            .bind(old_id)
+            .execute(&mut *tx)
+            .await?;
+        sqlx::query(
+            "UPDATE storage_accounts SET state = 'retiring', retire_after = ? WHERE id = ?",
+        )
+        .bind(retire_after)
+        .bind(old_id)
+        .execute(&mut *tx)
+        .await?;
+        audit::append(&mut tx, audit_record).await?;
+        tx.commit().await?;
+        Ok(true)
+    }
+
+    /// Removes a retired account that no device uses any more.
+    pub async fn remove_retired_account(&self, id: &str) -> Result<bool, StoreError> {
+        Ok(sqlx::query(
+            "DELETE FROM storage_accounts WHERE id = ? AND state = 'retiring' \
+             AND NOT EXISTS (SELECT 1 FROM devices WHERE storage_account_id = ?)",
+        )
+        .bind(id)
+        .bind(id)
+        .execute(self.pool())
+        .await?
+        .rows_affected()
+            > 0)
     }
 
     pub async fn all_vaults(&self) -> Result<Vec<VaultTarget>, StoreError> {
@@ -40,12 +113,10 @@ impl Store {
         )
     }
 
-    pub async fn storage_accounts(
-        &self,
-        vault_id: &str,
-    ) -> Result<Vec<StorageAccountRow>, StoreError> {
+    pub async fn storage_accounts(&self, vault_id: &str) -> Result<Vec<AccountTarget>, StoreError> {
         Ok(sqlx::query_as(
-            "SELECT id, vault_id, username, password_enc FROM storage_accounts \
+            "SELECT id, username, password_enc, state, replaces, retire_after \
+             FROM storage_accounts \
              WHERE vault_id = ? ORDER BY created_at, id",
         )
         .bind(vault_id)

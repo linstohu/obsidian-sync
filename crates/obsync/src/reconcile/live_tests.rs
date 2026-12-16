@@ -273,3 +273,124 @@ async fn node_configuration_converges() {
     assert_eq!(changes, ["set chttpd/enable_cors = false"]);
     assert!(f.reconciler.reconcile_node().await.unwrap().is_empty());
 }
+
+#[tokio::test]
+async fn rotation_replaces_the_account_without_a_gap() {
+    let Some(f) = fixture().await else { return };
+    let vault = f.vault().await;
+    f.reconciler.reconcile_vault(&vault.id).await.unwrap();
+    let (old_name, old_password) = f.account(&vault).await;
+    let issued = service::devices::create(
+        &f.store,
+        Actor::Cli,
+        &Url::parse("https://sync.example.com").unwrap(),
+        &service::devices::NewDeviceRequest {
+            user_name: None,
+            vault_name: "Notes",
+            name: "Mac",
+            platform: None,
+            access: crate::domain::device::Access::ReadWrite,
+            login: Some(&format!(
+                "m{}",
+                &uuid::Uuid::now_v7().simple().to_string()[20..]
+            )),
+        },
+    )
+    .await
+    .unwrap();
+    let device_id = issued.device_id;
+    let old_id: String = sqlx::query_scalar("SELECT storage_account_id FROM devices WHERE id = ?")
+        .bind(&device_id)
+        .fetch_one(f.store.pool())
+        .await
+        .unwrap();
+
+    let accounts =
+        service::vaults::rotate_storage_account(&f.store, &f.key, Actor::Cli, &vault.id, &old_id)
+            .await
+            .unwrap();
+    assert_eq!(accounts.len(), 2);
+    let new = accounts.iter().find(|a| a.state == "pending").unwrap();
+    assert!(matches!(
+        service::vaults::rotate_storage_account(&f.store, &f.key, Actor::Cli, &vault.id, &old_id)
+            .await,
+        Err(service::ServiceError::Conflict(_))
+    ));
+    assert!(
+        f.store
+            .pending_vaults()
+            .await
+            .unwrap()
+            .iter()
+            .any(|v| v.id == vault.id),
+        "a pending rotation asks for reconciliation"
+    );
+
+    let outcome = f.reconciler.reconcile_vault(&vault.id).await.unwrap();
+    let Outcome::Converged { repairs, .. } = outcome else {
+        panic!("{outcome:?}")
+    };
+    assert!(repairs.contains(&Repair::CreatedAccount(new.username.clone())));
+    assert!(repairs.contains(&Repair::RotatedAccount(new.username.clone())));
+
+    // The device now uses the new account, which CouchDB accepts; the old
+    // one keeps working during its grace period.
+    let bound: String = sqlx::query_scalar("SELECT storage_account_id FROM devices WHERE id = ?")
+        .bind(&device_id)
+        .fetch_one(f.store.pool())
+        .await
+        .unwrap();
+    assert_eq!(bound, new.id);
+    let (active_name, active_password) = f.account(&vault).await;
+    assert_eq!(active_name, new.username);
+    assert_eq!(
+        f.couch
+            .probe(&vault.couch_db, &active_name, &active_password)
+            .await
+            .unwrap(),
+        Probe::Ok
+    );
+    assert_eq!(
+        f.couch
+            .probe(&vault.couch_db, &old_name, &old_password)
+            .await
+            .unwrap(),
+        Probe::Ok
+    );
+
+    // After the grace period the old account disappears everywhere.
+    sqlx::query("UPDATE storage_accounts SET retire_after = 0 WHERE id = ?")
+        .bind(&old_id)
+        .execute(f.store.pool())
+        .await
+        .unwrap();
+    let outcome = f.reconciler.reconcile_vault(&vault.id).await.unwrap();
+    let Outcome::Converged { repairs, .. } = outcome else {
+        panic!("{outcome:?}")
+    };
+    assert!(repairs.contains(&Repair::RemovedAccount(old_name.clone())));
+    assert!(f.couch.user(&old_name).await.unwrap().is_none());
+    assert_eq!(
+        f.couch.security(&vault.couch_db).await.unwrap(),
+        Security::members_only([active_name.as_str()])
+    );
+    assert_eq!(
+        f.store
+            .storage_account_views(&vault.id)
+            .await
+            .unwrap()
+            .len(),
+        1
+    );
+    assert!(
+        !f.store
+            .pending_vaults()
+            .await
+            .unwrap()
+            .iter()
+            .any(|v| v.id == vault.id)
+    );
+
+    // Compaction starts and finishes.
+    f.couch.compact(&vault.couch_db).await.unwrap();
+}

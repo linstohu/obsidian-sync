@@ -71,6 +71,17 @@ export const vaultQuery = (id: string) =>
   queryOptions({
     queryKey: ["vaults", "one", id],
     queryFn: () => call(api.GET("/api/vaults/{id}", { params: { path: { id } } })),
+    // Follow a compaction until CouchDB reports it done.
+    refetchInterval: (query) => (query.state.data?.stats?.compact_running ? 3_000 : false),
+  });
+
+export const storageAccountsQuery = (id: string) =>
+  queryOptions({
+    queryKey: ["vaults", "accounts", id],
+    queryFn: () => call(api.GET("/api/vaults/{id}/storage-accounts", { params: { path: { id } } })),
+    // Follow a rotation until it settles.
+    refetchInterval: (query) =>
+      query.state.data?.some((account) => account.state !== "active") ? 3_000 : false,
   });
 
 export type DeviceFilter = {

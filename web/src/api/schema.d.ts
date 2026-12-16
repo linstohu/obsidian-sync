@@ -409,6 +409,22 @@ export interface paths {
         patch: operations["update_vault"];
         trace?: never;
     };
+    "/api/vaults/{id}/compact": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post: operations["compact_vault"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/vaults/{id}/reconcile": {
         parameters: {
             query?: never;
@@ -435,6 +451,38 @@ export interface paths {
         get?: never;
         put?: never;
         post: operations["reset_vault"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/vaults/{id}/storage-accounts": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get: operations["storage_accounts"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/vaults/{id}/storage-accounts/{account_id}/rotate": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post: operations["rotate_storage_account"];
         delete?: never;
         options?: never;
         head?: never;
@@ -761,6 +809,28 @@ export interface components {
         };
         /** @enum {string} */
         StatusField: "active" | "disabled";
+        /** @description A storage account as the admin plane shows it; never the password. */
+        StorageAccountView: {
+            /** Format: int64 */
+            created_at: number;
+            /** Format: int64 */
+            devices: number;
+            id: string;
+            replaces?: string | null;
+            /** Format: int64 */
+            retire_after?: number | null;
+            /**
+             * Format: int64
+             * @description When this account took over from the one it replaced.
+             */
+            rotated_at?: number | null;
+            /**
+             * @description `active`, `pending` (rotation underway) or `retiring` (replaced;
+             *     removed after `retire_after`).
+             */
+            state: string;
+            username: string;
+        };
         SystemView: {
             config: unknown;
             couchdb: components["schemas"]["CouchStatus"];
@@ -826,6 +896,8 @@ export interface components {
              * @description Bytes of live data.
              */
             active_size?: number | null;
+            /** @description Compaction is in progress. */
+            compact_running?: boolean | null;
             /** Format: int64 */
             doc_count?: number | null;
             /** Format: int64 */
@@ -1966,6 +2038,38 @@ export interface operations {
             };
         };
     };
+    compact_vault: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Vault ID */
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Compacting */
+            202: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["VaultView"];
+                };
+            };
+            /** @description Error */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+        };
+    };
     reconcile_vault: {
         parameters: {
             query?: never;
@@ -2016,6 +2120,71 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["VaultView"];
+                };
+            };
+            /** @description Error */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+        };
+    };
+    storage_accounts: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Vault ID */
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["StorageAccountView"][];
+                };
+            };
+            /** @description Error */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+        };
+    };
+    rotate_storage_account: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Vault ID */
+                id: string;
+                /** @description Storage account ID */
+                account_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Rotation underway */
+            202: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["StorageAccountView"][];
                 };
             };
             /** @description Error */

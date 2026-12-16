@@ -15,13 +15,14 @@ import { useTranslation } from "react-i18next";
 import { toast } from "sonner";
 import { z } from "zod";
 import { ApiError, api, call, type Schemas } from "@/api/client";
-import { devicesListQuery, vaultQuery } from "@/api/queries";
+import { devicesListQuery, storageAccountsQuery, vaultQuery } from "@/api/queries";
 import { DangerDialog } from "@/components/danger-dialog";
 import { ErrorAlert } from "@/components/error-alert";
 import { HistoryLink } from "@/components/history-link";
 import { EmptyState, LoadMore } from "@/components/list-parts";
 import { PageHeader } from "@/components/page-header";
 import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert";
+import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Collapsible, CollapsibleContent, CollapsibleTrigger } from "@/components/ui/collapsible";
@@ -175,6 +176,14 @@ function Maintenance({ vault }: { vault: Vault }) {
       toast.success(t("vaults.resetStarted"));
     },
   });
+  const compact = useAction({
+    run: () => call(api.POST("/api/vaults/{id}/compact", { params: { path: { id: vault.id } } })),
+    invalidates: [["vaults"]],
+    onSuccess: () => {
+      toast.success(t("vaults.compactStarted"));
+    },
+  });
+  const compacting = compact.isPending || vault.stats?.compact_running === true;
   const remove = useAction({
     run: () =>
       call(
@@ -218,6 +227,17 @@ function Maintenance({ vault }: { vault: Vault }) {
         </div>
         <Separator />
         <div className="flex flex-wrap items-center justify-between gap-2">
+          <p className="max-w-prose text-sm text-muted-foreground">{t("vaults.compactBody")}</p>
+          <Button
+            variant="outline"
+            disabled={busy || compacting || !vault.stats}
+            onClick={() => compact.mutate(undefined)}
+          >
+            {compacting ? t("vaults.compacting") : t("vaults.compact")}
+          </Button>
+        </div>
+        <Separator />
+        <div className="flex flex-wrap items-center justify-between gap-2">
           <div className="grid max-w-prose gap-1 text-sm text-muted-foreground">
             <p>{t("vaults.resetBody")}</p>
             <p>{t("vaults.resetSteps")}</p>
@@ -258,6 +278,68 @@ function Maintenance({ vault }: { vault: Vault }) {
         </div>
       </CardContent>
     </Card>
+  );
+}
+
+function StorageAccounts({ vault }: { vault: Vault }) {
+  const { t } = useTranslation();
+  const query = useQuery(storageAccountsQuery(vault.id));
+  const rotate = useAction({
+    run: (accountId: string) =>
+      call(
+        api.POST("/api/vaults/{id}/storage-accounts/{account_id}/rotate", {
+          params: { path: { id: vault.id, account_id: accountId } },
+        }),
+      ),
+    invalidates: [["vaults", "accounts", vault.id]],
+    onSuccess: () => {
+      toast.success(t("vaults.rotateStarted"));
+    },
+  });
+  const settled = vault.state === "ready" || vault.state === "disabled";
+  const underway = query.data?.some((account) => account.state !== "active") ?? true;
+  return (
+    <div className="grid gap-2">
+      <h3 className="text-sm font-medium">{t("vaults.accounts")}</h3>
+      <p className="max-w-prose text-sm text-muted-foreground">{t("vaults.accountsBody")}</p>
+      {query.isError && <ErrorAlert error={query.error} />}
+      {query.isPending && <Skeleton className="h-10" />}
+      <ul className="grid gap-2">
+        {query.data?.map((account) => (
+          <li
+            key={account.id}
+            className="flex flex-wrap items-center justify-between gap-2 rounded-md border p-3"
+          >
+            <div className="grid gap-1">
+              <code className="font-mono text-xs">{account.username}</code>
+              <div className="flex flex-wrap items-center gap-2 text-sm text-muted-foreground">
+                <Badge variant={account.state === "active" ? "secondary" : "outline"}>
+                  {account.state === "retiring"
+                    ? t("vaults.accountState_retiring", {
+                        time: account.retire_after ? formatDateTime(account.retire_after) : "",
+                      })
+                    : account.state === "pending"
+                      ? t("vaults.accountState_pending")
+                      : t("vaults.accountState_active")}
+                </Badge>
+                <span>{t("vaults.accountDevices", { count: account.devices })}</span>
+              </div>
+            </div>
+            {account.state === "active" && (
+              <Button
+                variant="outline"
+                size="sm"
+                disabled={!settled || underway || rotate.isPending}
+                onClick={() => rotate.mutate(account.id)}
+              >
+                <RefreshCwIcon />
+                {t("vaults.rotate")}
+              </Button>
+            )}
+          </li>
+        ))}
+      </ul>
+    </div>
   );
 }
 
@@ -379,6 +461,8 @@ export function VaultDetailPage({ vaultId }: { vaultId: string }) {
                   </Fact>
                 )}
               </dl>
+              <Separator className="my-4" />
+              <StorageAccounts vault={vault} />
             </CardContent>
           </Card>
         </CollapsibleContent>

@@ -9,7 +9,8 @@ use crate::{
         vault::{self, VaultState},
     },
     store::{
-        ActorKind, AuditRecord, NewStorageAccount, NewVault, Store, UserRow, VaultRow, VaultSummary,
+        ActorKind, AuditRecord, NewStorageAccount, NewVault, RotationRequest, StorageAccountView,
+        Store, UserRow, VaultRow, VaultSummary,
     },
 };
 
@@ -145,6 +146,64 @@ pub async fn rename(
         return Err(ServiceError::NotFound("vault".to_owned()));
     }
     get(store, id).await
+}
+
+/// A vault's storage accounts (docs/05 §7.2).
+pub async fn storage_accounts(
+    store: &Store,
+    id: &str,
+) -> Result<Vec<StorageAccountView>, ServiceError> {
+    get(store, id).await?;
+    Ok(store.storage_account_views(id).await?)
+}
+
+/// Asks for the storage account `account_id` to be replaced by a new one;
+/// the reconciler creates it, moves the devices over and retires the old
+/// one, without interrupting sync (docs/05 §7.2).
+pub async fn rotate_storage_account(
+    store: &Store,
+    master_key: &MasterKey,
+    actor: Actor<'_>,
+    id: &str,
+    account_id: &str,
+) -> Result<Vec<StorageAccountView>, ServiceError> {
+    let vault = get(store, id).await?;
+    if !matches!(
+        VaultState::parse(&vault.state),
+        Some(VaultState::Ready | VaultState::Disabled)
+    ) {
+        return Err(wrong_state(&vault, "rotate a storage account of"));
+    }
+    let new_account_id = new_id();
+    let username = vault::storage_account_username(*random::bytes::<8>()?);
+    let password = random::machine_secret()?;
+    let password_enc = master_key.seal(
+        password.as_bytes(),
+        &vault::storage_account_aad(&new_account_id),
+    )?;
+    let audit = actor
+        .audit("storage_account.rotation_requested")
+        .target("vault", id)
+        .detail(serde_json::json!({ "account": username }));
+    match store
+        .request_rotation(
+            id,
+            account_id,
+            &NewStorageAccount {
+                id: &new_account_id,
+                username: &username,
+                password_enc: &password_enc,
+            },
+            &audit,
+        )
+        .await?
+    {
+        RotationRequest::Requested => Ok(store.storage_account_views(id).await?),
+        RotationRequest::NotFound => Err(ServiceError::NotFound("storage account".to_owned())),
+        RotationRequest::InProgress => Err(ServiceError::Conflict(
+            "a rotation of this storage account is already underway".to_owned(),
+        )),
+    }
 }
 
 fn wrong_state(vault: &VaultSummary, action: &str) -> ServiceError {

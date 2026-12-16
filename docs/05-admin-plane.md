@@ -87,13 +87,12 @@
 | POST | `/api/vaults` | 创建，返回 `202` |
 | GET | `/api/vaults/{id}` | 详情与 CouchDB 统计 |
 | PATCH | `/api/vaults/{id}` | 改名；停用或启用 |
-| POST | `/api/vaults/{id}/compact` | 压缩（M4） |
+| POST | `/api/vaults/{id}/compact` | 压缩，返回 `202` |
 | POST | `/api/vaults/{id}/reset` | 重置数据（重新验证），返回 `202` |
 | POST | `/api/vaults/{id}/reconcile` | 立即调和 |
 | DELETE | `/api/vaults/{id}` | 删除（重新验证，需要在请求中带上仓库名确认），返回 `202` |
-| GET | `/api/vaults/{id}/storage-accounts` | 存储账号列表（M4） |
-| POST | `/api/vaults/{id}/storage-accounts` | 新增存储账号（M4） |
-| POST | `/api/vaults/{id}/storage-accounts/{aid}/rotate` | 轮换密码，对设备透明（M4） |
+| GET | `/api/vaults/{id}/storage-accounts` | 存储账号列表 |
+| POST | `/api/vaults/{id}/storage-accounts/{aid}/rotate` | 轮换（换成新账号），对设备透明，返回 `202` |
 
 仓库：`{id, user_id, user_name, name, couch_db, state, last_error, last_reconciled_at, created_at, updated_at, devices, stats}`。`stats` 取自 CouchDB 的 `GET /{db}`：`{doc_count, doc_del_count, file_size, active_size}`；仓库没有数据库（`provisioning`、`resetting`、`deleting`）或 CouchDB 不可用时为 `null`。CouchDB 不提供"最近写入时间"，控制台用设备的最近活动时间代替。
 
@@ -108,7 +107,7 @@
 | GET | `/api/devices` | 列表，可按用户、仓库、状态、在线情况过滤 |
 | POST | `/api/devices` | 创建；响应中**一次性**包含连接信息与 token |
 | GET | `/api/devices/{id}` | 详情（不含 token） |
-| PATCH | `/api/devices/{id}` | 改名、修改访问级别、停用或启用；更换存储账号在 M4 |
+| PATCH | `/api/devices/{id}` | 改名、修改访问级别、停用或启用 |
 | POST | `/api/devices/{id}/rotate-token` | 轮换 token；旧 token 立即失效；一次性返回新 token |
 | DELETE | `/api/devices/{id}` | 删除 |
 
@@ -224,3 +223,18 @@
 - 只有 `ready` 状态的仓库接受设备同步；其他状态下其设备的请求返回 `401`。
 - **重置数据**：删除并重建数据库，存储账号和设备保持不变。适用于远端数据损坏、需要从某台设备重新上传的场景。仓库为空时，读写设备也可以通过 LiveSync 的"覆盖服务器"触发重置；仓库有数据时只能由管理员重置（见 [04 §4.6](04-sync-plane.md)）。
 - **删除**：删除数据库、存储账号（`_users` 文档）、设备与仓库记录。
+
+### 7.2 存储账号轮换与压缩
+
+**轮换**不在原账号上改密码：CouchDB 异步刷新认证缓存，改密码后的一小段时间里新旧密码都可能被拒绝，正在同步的设备会收到错误。因此轮换是"换成新账号"：
+
+1. 管理面插入一个 `pending` 状态的新账号（新用户名、新随机密码），记录它接替的账号，并触发调和。
+2. 调和器在 CouchDB 中创建新账号、把它加入 `_security`，并用它自己的凭据验证访问。
+3. 验证通过后，在一个事务中把使用旧账号的设备全部切换到新账号；新账号变为 `active`，旧账号变为 `retiring`，宽限期 2 分钟（覆盖仍在进行的请求，如 `_changes` 长轮询）。审计 `storage_account.rotated`。
+4. 宽限期过后的调和中，旧账号从 `_security` 与 `_users` 中删除，再删除记录。
+
+整个过程中设备拿到的始终是 CouchDB 已经接受的凭据，同步不中断。同一账号已有进行中的轮换时再次请求返回 `409 conflict`。只有 `ready` 与 `disabled` 状态的仓库可以轮换。
+
+每个仓库平时只有一个 `active` 账号。设计初稿中的"新增存储账号"与"设备更换存储账号"不再提供：存储账号凭据从不离开 obsync，同一仓库的多个账号权限完全相同，不增加隔离；需要更换账号时用轮换即可。
+
+**压缩**：`POST /api/vaults/{id}/compact` 记录压缩前的大小后调用 CouchDB `POST /{db}/_compact`，返回 `202`。仓库统计中的 `compact_running` 表示是否仍在进行。obsync 在后台等待压缩结束（最长 30 分钟），然后写审计 `vault.compacted`（`detail` 含压缩前后的 `file_size`）。只有 `ready` 与 `disabled` 状态的仓库可以压缩；已在压缩时再次请求返回 `409 conflict`。

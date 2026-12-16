@@ -152,6 +152,15 @@ pub fn router(state: Arc<AdminState>) -> Router {
                 .delete(resources::delete_vault),
         )
         .route("/api/vaults/{id}/reset", post(resources::reset_vault))
+        .route("/api/vaults/{id}/compact", post(resources::compact_vault))
+        .route(
+            "/api/vaults/{id}/storage-accounts",
+            get(resources::storage_accounts),
+        )
+        .route(
+            "/api/vaults/{id}/storage-accounts/{account_id}/rotate",
+            post(resources::rotate_storage_account),
+        )
         .route(
             "/api/vaults/{id}/reconcile",
             post(resources::reconcile_vault),
