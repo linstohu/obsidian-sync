@@ -349,7 +349,7 @@ format            = "json"                        # 或 "pretty"
 |---|---|---|
 | `the host name … cannot be resolved` | 容器之间的 DNS 出了问题，例如只重建了 obsync（§6.1）；或 `couchdb.url` 中的主机名写错 | 确认两个容器在同一网络；用 compose 时整体重建（`docker compose down && docker compose up -d`） |
 | `nothing is listening at …` | CouchDB 没有运行，或仍在反复重启（§2.4） | 查看 `docker compose ps` 与 `docker compose logs couchdb` |
-| `… did not answer in time` | CouchDB 过载、仍在启动，或防火墙丢弃了连接 | 查看 CouchDB 日志与主机防火墙 |
+| `… did not answer in time` | CouchDB 容器已停止（compose 中解析已停止容器的名称可能一直等待，而不是立即失败）、仍在启动或过载，或防火墙丢弃了连接 | 查看 `docker compose ps`、CouchDB 日志与主机防火墙 |
 | `CouchDB rejected the obsync admin credentials` | 密码文件被替换，而 CouchDB 容器仍按旧密码创建（§7.3） | 整体重建，让 CouchDB 容器按当前密码文件重新创建 |
 | 其他（如 `connection reset`） | 网络异常 | 原始错误见 `Caused by:` |
 
@@ -441,7 +441,7 @@ X-Forwarded-Proto: https
 | `obsync migrate` | 只执行迁移（`serve` 启动时也会自动执行） |
 | `obsync version` | 版本与构建信息 |
 | `obsync init` | （M5，尚未实现）交互式生成 `config.toml` 与 `compose.yaml` |
-| `obsync doctor` | （M5，尚未实现）检查配置、机密、控制存储、CouchDB 连接与配置、CouchDB 是否从外部可达、监听地址 |
+| `obsync doctor` | 只读地检查配置、机密、控制存储、CouchDB 连接与配置、仓库状态、CouchDB 是否从外部可达、监听地址（§4.1） |
 | `obsync backup <输出目录>` | 运行中生成控制存储的一致性快照与清单（§7.1）。完整备份用 `deploy/backup.sh` |
 | `obsync restore <备份目录>` | 服务停止时放回控制存储（§7.2）。完整恢复用 `deploy/restore.sh` |
 
@@ -452,6 +452,55 @@ X-Forwarded-Proto: https
 - 只有一个用户时 `--user` 可以省略。
 - 需要主密钥的命令（如创建仓库）只校验、不生成主密钥：安装必须先完整启动过一次 `serve`。
 - `user`、`vault`、`device` 命令与控制台的功能重叠，保留用于脚本与排障。
+
+### 4.1 `doctor`：一次检查全部
+
+**一句话**：出了问题、或者改完配置想确认时，先执行 `doctor`。它只读不写，逐项给出结论；有问题的项下面附一行 `hint:` 说明下一步。
+
+```sh
+./obsync doctor                                        # obsync 正在运行时
+docker compose run --rm --no-deps obsync doctor        # obsync 没在运行或反复重启时（./obsync 此时不可用）
+```
+
+第二种写法用同一个镜像、同一份配置与数据卷启动一个临时容器，只执行检查，不启动 CouchDB。
+
+**输出示例**：
+
+```
+ok    config         /etc/obsync/config.toml
+warn  config         sync.public_url is not HTTPS: device credentials will travel in clear text
+ok    secrets        CouchDB admin password file /secrets/couchdb_admin_password
+ok    secrets        master key /data/master_key (sha256:3e2d20685cf63097), matches the control store
+ok    store          /data/obsync.db, schema version 2, 1 administrator(s), 2 vault(s), 3 device(s)
+fail  couchdb        the host name `couchdb` cannot be resolved
+                     hint: obsync and CouchDB must share a network. With docker compose, recreate the whole project: docker compose down && docker compose up -d (docs/08 §6.1)
+skip  couchdb-config CouchDB is not reachable
+ok    vaults         2 vault(s) ready
+ok    exposure       CouchDB is not reachable at http://sync.example.com:5984/ from here
+warn  listeners      nothing accepts connections at 127.0.0.1:8080 (sync plane)
+                     hint: obsync is not running here; that is expected under docker compose run, otherwise see docker compose ps and docker compose logs obsync
+warn  listeners      nothing accepts connections at 127.0.0.1:8081 (admin plane)
+                     hint: ...
+
+1 failed, 4 warning(s)
+```
+
+每行一个结论：`ok` 正常；`warn` 能运行但需要留意；`fail` 会导致启动失败或同步不可用；`skip` 前面的检查失败，这一项无法检查。存在 `fail` 时退出码为 `1`，否则为 `0`，可以用于脚本。
+
+**检查项**：
+
+| 名称 | 检查什么 | `fail` | `warn` |
+|---|---|---|---|
+| `config` | 读取并校验配置（与 §3.1 的启动校验相同） | 配置有错（之后的检查全部跳过） | §3.1 中“启动但告警”的各项 |
+| `secrets` | CouchDB 管理员密码文件与主密钥文件 | 文件为空或不可读；主密钥格式错误或与控制存储不匹配；控制存储已记录主密钥而文件缺失 | 文件可被属主以外的用户读取；文件缺失（首次启动时会生成） |
+| `store` | 控制存储：结构版本与对象数量 | 结构版本高于程序支持的版本（程序比数据旧） | 文件不存在（首次启动时创建）；结构版本较旧（下次启动时迁移）；还没有管理员 |
+| `couchdb` | 用管理员凭据连接 CouchDB 一次，超时 5 秒 | 连不上（原因与提示同 §3.1）；拒绝管理员凭据；版本低于 3.3 | |
+| `couchdb-config` | §5 中由调和器维护的节点配置 | | 与期望值不同（obsync 运行时调和器会改回；持续不同说明调和器没在工作） |
+| `vaults` | 每个仓库的状态与调和器记录的最近错误 | | 仓库有调和错误；仓库停留在 `ready` 以外的状态 |
+| `exposure` | 不带凭据访问 `sync.public_url` 的主机的 `5984` 端口，超时 3 秒 | 得到 CouchDB 的响应：CouchDB 被暴露了（违反 §1 的网络约定），立即移除端口映射 | |
+| `listeners` | 连接 `sync.listen` 与 `admin.listen` | | 没有在监听：obsync 没有运行（用 `docker compose run` 执行时这是正常的） |
+
+**它不做什么**：不生成任何机密、不迁移控制存储、不创建管理员、不修改 CouchDB、不写审计；输出中只有文件路径与主密钥指纹，不含任何机密。`exposure` 只能从 `doctor` 运行的位置探测，结论是“从这里连不上”，不能证明从互联网连不上；部署后仍应按 §1 从外部确认一次。
 
 ## 5. CouchDB 要求
 

@@ -108,6 +108,47 @@ pub(super) async fn send(
     })?
 }
 
+/// `GET <url>` without credentials: the status, the `Server` header and
+/// the body (at most [`MAX_RESPONSE`]).
+pub(super) async fn get_anonymous(
+    client: &HttpClient,
+    url: &Url,
+    timeout: Duration,
+) -> Result<(StatusCode, Option<String>, Bytes), CouchError> {
+    let path = url.path().to_owned();
+    let failed = |kind: Unreachable, reason: String| CouchError::Unreachable {
+        kind,
+        detail: format!("GET {path}: {reason}"),
+    };
+    let request = Request::get(url.as_str())
+        .body(Full::new(Bytes::new()))
+        .map_err(|e| CouchError::InvalidUrl(e.to_string()))?;
+    let exchange = async {
+        let response = client
+            .request(request)
+            .await
+            .map_err(|e| failed(classify(&e), error_chain(&e)))?;
+        let status = response.status();
+        let server = response
+            .headers()
+            .get(header::SERVER)
+            .and_then(|value| value.to_str().ok())
+            .map(str::to_owned);
+        let body = Limited::new(response.into_body(), MAX_RESPONSE)
+            .collect()
+            .await
+            .map_err(|e| failed(Unreachable::Other, format!("reading body: {e}")))?
+            .to_bytes();
+        Ok((status, server, body))
+    };
+    tokio::time::timeout(timeout, exchange).await.map_err(|_| {
+        failed(
+            Unreachable::Timeout,
+            format!("no response within {}s", timeout.as_secs()),
+        )
+    })?
+}
+
 /// Sorts a failed request by cause. hyper-util does not expose its connect
 /// error type, so name resolution is recognised by its message ("dns
 /// error") or by the resolver's own message; refusals and timeouts by the

@@ -13,6 +13,8 @@
 
 ## 按现象查找
 
+服务端出了问题、又不确定从哪里查起时，先执行 `./obsync doctor`（obsync 没在运行时改用 `docker compose run --rm --no-deps obsync doctor`）。它逐项检查配置、机密、CouchDB 连接、仓库状态，并为每个问题给出下一步，见 [08 §4.1](08-deployment-operations.md)。
+
 | 我看到…… | 去看 |
 |---|---|
 | 容器反复重启，日志有 `CouchDB did not become ready` | 先看同一行的原因和下一行的 `hint:`（[08 §3.1](08-deployment-operations.md)）；另见 §1.2（macOS）、§1.5（`cannot be resolved` / `dns error`） |

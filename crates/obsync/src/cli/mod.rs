@@ -1,5 +1,6 @@
 //! Command-line entry point. See `docs/08-deployment-operations.md` §4.
 
+mod doctor;
 mod manage;
 
 use std::{path::PathBuf, sync::Arc, time::Duration};
@@ -13,7 +14,7 @@ use zeroize::Zeroizing;
 use crate::{
     bootstrap::{self, AdminBootstrap, InitialAdmin, Provenance},
     config::Config,
-    couch::{CouchAdmin, CouchError, Unreachable, forward::Upstream},
+    couch::{CouchAdmin, CouchError, forward::Upstream},
     crypto::{PasswordHasher, random},
     observe, plane, reconcile,
     service::{
@@ -101,6 +102,9 @@ enum Command {
         #[arg(long)]
         force: bool,
     },
+    /// Check the configuration, secrets, control store and CouchDB without
+    /// changing anything; exits with 1 when a check fails.
+    Doctor(ConfigArgs),
     /// Print version information.
     Version,
 }
@@ -137,6 +141,7 @@ pub async fn run() -> anyhow::Result<()> {
             master_key,
             force,
         } => manage::restore(config, &backup, master_key.as_deref(), force).await,
+        Command::Doctor(args) => doctor::main(&args.config).await,
         Command::Version => {
             println!("obsync {}", env!("CARGO_PKG_VERSION"));
             Ok(())
@@ -342,51 +347,11 @@ async fn serve(args: ConfigArgs) -> anyhow::Result<()> {
 /// The startup error when CouchDB never became ready: the cause in words
 /// and what to do next (docs/08 §3.1), with the original error as source.
 fn couchdb_not_ready(error: CouchError, url: &Url) -> anyhow::Error {
-    let message = match diagnose_couchdb(&error, url) {
+    let message = match doctor::diagnose_couchdb(&error, url) {
         Some((cause, hint)) => format!("CouchDB did not become ready: {cause}\n  hint: {hint}"),
         None => "CouchDB did not become ready".to_owned(),
     };
     anyhow::Error::new(error).context(message)
-}
-
-/// The cause and the next step for the CouchDB errors that have one.
-fn diagnose_couchdb(error: &CouchError, url: &Url) -> Option<(String, String)> {
-    let host = url.host_str().unwrap_or("?");
-    let address = format!("{host}:{}", url.port_or_known_default().unwrap_or(5984));
-    const RECREATE: &str = "docker compose down && docker compose up -d";
-    Some(match error {
-        CouchError::Unreachable { kind, .. } => match kind {
-            Unreachable::NameResolution => (
-                format!("the host name `{host}` cannot be resolved"),
-                format!(
-                    "obsync and CouchDB must share a network. With docker compose, recreate \
-                     the whole project: {RECREATE} (docs/08 §6.1)"
-                ),
-            ),
-            Unreachable::Refused => (
-                format!("nothing is listening at {address}"),
-                "check that CouchDB is running and not restarting: docker compose ps; \
-                 docker compose logs couchdb"
-                    .to_owned(),
-            ),
-            Unreachable::Timeout => (
-                format!("{address} did not answer in time"),
-                "CouchDB may be overloaded or still starting, or a firewall drops the \
-                 connection; check docker compose logs couchdb"
-                    .to_owned(),
-            ),
-            Unreachable::Other => return None,
-        },
-        CouchError::AdminRejected => (
-            "CouchDB rejected the obsync admin credentials".to_owned(),
-            format!(
-                "the CouchDB password file no longer matches the one the CouchDB container \
-                 was created with. With docker compose, recreate the whole project so that \
-                 CouchDB picks up the current file: {RECREATE} (docs/08 §7.3)"
-            ),
-        ),
-        _ => return None,
-    })
 }
 
 /// Reads the initial administrator settings from the environment.
@@ -469,6 +434,7 @@ async fn shutdown_signal() {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::couch::Unreachable;
 
     fn unreachable(kind: Unreachable) -> CouchError {
         CouchError::Unreachable {
@@ -524,7 +490,8 @@ mod tests {
     #[test]
     fn default_port_is_shown_when_the_url_has_none() {
         let url = Url::parse("http://db.internal").unwrap();
-        let (cause, _) = diagnose_couchdb(&unreachable(Unreachable::Refused), &url).unwrap();
+        let (cause, _) =
+            doctor::diagnose_couchdb(&unreachable(Unreachable::Refused), &url).unwrap();
         assert_eq!(cause, "nothing is listening at db.internal:80");
     }
 }

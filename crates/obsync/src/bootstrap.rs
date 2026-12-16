@@ -92,7 +92,8 @@ pub fn ensure_secret_file(
     }
 }
 
-fn read_secret(path: &Path) -> Result<Zeroizing<String>, BootstrapError> {
+/// Reads a secret file, trimmed; an empty file is an error.
+pub fn read_secret(path: &Path) -> Result<Zeroizing<String>, BootstrapError> {
     let contents =
         Zeroizing::new(
             std::fs::read_to_string(path).map_err(|source| BootstrapError::Io {

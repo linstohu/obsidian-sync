@@ -91,6 +91,7 @@ pub struct CouchAdmin {
     client: HttpClient,
     base: Url,
     auth: HeaderValue,
+    timeout: Duration,
 }
 
 impl fmt::Debug for CouchAdmin {
@@ -112,7 +113,16 @@ impl CouchAdmin {
             client: transport::client(),
             base,
             auth: transport::basic_auth(admin_user, admin_password),
+            timeout: REQUEST_TIMEOUT,
         })
+    }
+
+    /// Limits each request to `timeout` instead of the default 30 seconds,
+    /// e.g. for one-shot diagnostics.
+    #[must_use]
+    pub fn with_timeout(mut self, timeout: Duration) -> Self {
+        self.timeout = timeout;
+        self
     }
 
     async fn call(
@@ -128,7 +138,7 @@ impl CouchAdmin {
             &url,
             &self.auth,
             body,
-            REQUEST_TIMEOUT,
+            self.timeout,
         )
         .await?;
         if response.status == StatusCode::UNAUTHORIZED {
@@ -336,7 +346,7 @@ impl CouchAdmin {
             &url,
             &self.auth,
             None,
-            REQUEST_TIMEOUT,
+            self.timeout,
         )
         .await?;
         match response.status {
@@ -387,15 +397,8 @@ impl CouchAdmin {
     ) -> Result<Probe, CouchError> {
         let url = transport::url(&self.base, &[db])?;
         let auth = transport::basic_auth(username, password);
-        let response = transport::send(
-            &self.client,
-            Method::GET,
-            &url,
-            &auth,
-            None,
-            REQUEST_TIMEOUT,
-        )
-        .await?;
+        let response =
+            transport::send(&self.client, Method::GET, &url, &auth, None, self.timeout).await?;
         match response.status {
             StatusCode::OK => Ok(Probe::Ok),
             StatusCode::UNAUTHORIZED => Ok(Probe::Unauthorized),
