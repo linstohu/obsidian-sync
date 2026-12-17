@@ -178,6 +178,23 @@ async fn drift_is_repaired() {
         .put_user(&account, "changed", Some(&rev))
         .await
         .unwrap();
+    // CouchDB's authentication cache picks up the change asynchronously;
+    // until it does, the old password still works and there is no drift to
+    // see. Wait for the change to take effect, as it would in real life.
+    let mut rejected = false;
+    for _ in 0..50 {
+        let probe = f
+            .couch
+            .probe(&vault.couch_db, &account, &password)
+            .await
+            .unwrap();
+        if probe == Probe::Unauthorized {
+            rejected = true;
+            break;
+        }
+        tokio::time::sleep(std::time::Duration::from_millis(100)).await;
+    }
+    assert!(rejected, "CouchDB kept accepting the old password");
 
     let outcome = f.reconciler.reconcile_vault(&vault.id).await.unwrap();
     assert_eq!(
