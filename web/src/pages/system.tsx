@@ -4,6 +4,7 @@ import { useTranslation } from "react-i18next";
 import { toast } from "sonner";
 import { api, call } from "@/api/client";
 import { systemQuery } from "@/api/queries";
+import { Credits } from "@/components/credits";
 import { ErrorAlert } from "@/components/error-alert";
 import { PageHeader } from "@/components/page-header";
 import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert";
@@ -210,6 +211,7 @@ export function SystemPage() {
           </dl>
         </CardContent>
       </Card>
+      <Credits className="py-2" />
     </div>
   );
 }

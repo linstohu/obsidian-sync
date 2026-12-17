@@ -130,6 +130,10 @@ export const zhCN: Resources = {
     devicesOnline: "{{count}} 台在线",
     devicesNeverSeen: "{{count}} 台从未连接",
   },
+  credits: {
+    designedBy: "由 Linsto 设计",
+    builtWith: "使用 Claude Opus 5.5 构建",
+  },
   checklist: {
     title: "开始使用",
     progress: "已完成 {{done}} / {{total}}",

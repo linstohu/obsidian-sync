@@ -154,6 +154,7 @@
 - 产品名：界面上的产品名是 **Obsync**（首字母大写），副标题为“Obsidian 自托管同步”（英文“Self-hosted sync for Obsidian”）。小写的 `obsync` 只用于工程场景：命令行、二进制、容器与服务名、日志。不使用“Obsidian Sync”，以免与 Obsidian 官方的同步服务混淆。
 - Logo：深色火山玻璃质感的方块（呼应 obsidian，即黑曜石），上面一个“O”被切成上下两半并向相反方向错开，开口处形成“S”，表示同步。上半为紫色，下半为青色，代表同步的两端。`web/src/components/logo.tsx` 与 `web/public/favicon.svg` 是同一幅图，修改时两处一起改。刻意避开 Obsidian 的紫色晶石造型。
 - 登录与强制改密页：品牌（Logo、产品名、副标题）在卡片上方居中，语言切换在右上角。
+- 署名：一行小号次要文字“Designed by Linsto · Obsync · Built with Claude Opus 5.5”（中文：“由 Linsto 设计 · Obsync · 使用 Claude Opus 5.5 构建”），其中 Obsync 链接到 GitHub 仓库，在新窗口打开。只出现在登录与强制改密页的底部，以及系统页的最下方；不放在侧栏或顶栏，不出现在日常操作的页面上。
 - 视觉规范：颜色、圆角与阴影全部来自 `web/src/styles.css` 中的设计变量，组件里不写具体色值。
   - **品牌色**是偏紫的靛蓝（呼应 Obsidian），只用于主要按钮、当前导航项、焦点环、链接与 Logo；其余界面用带一点冷色调的中性灰。
   - **状态色**有四种语义变量，每种都有前景色与浅底色，徽章统一为“浅底 + 同色文字（+ 圆点或图标）”：`success`（就绪、在线、正常）、`warning`（进行中、锁定）、`destructive`（失败、删除）、`info`（中性提示）。不再用纯黑实心徽章表示状态。

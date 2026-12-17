@@ -132,6 +132,10 @@ export const en = {
     devicesOnline: "{{count}} online",
     devicesNeverSeen: "{{count}} never connected",
   },
+  credits: {
+    designedBy: "Designed by Linsto",
+    builtWith: "Built with Claude Opus 5.5",
+  },
   checklist: {
     title: "Getting started",
     progress: "{{done}} of {{total}} done",
