@@ -39,6 +39,10 @@ jobs:
             echo "::error::tag $TAG does not match Cargo.toml version $cargo_version"
             exit 1
           fi
+          if ! grep -q "^## \[$cargo_version\] - " CHANGELOG.md; then
+            echo "::error::CHANGELOG.md has no section for $cargo_version (docs/08 §2.5)"
+            exit 1
+          fi
           echo "version=$cargo_version" >> "$GITHUB_OUTPUT"
           echo "image=ghcr.io/${OWNER,,}/obsync" >> "$GITHUB_OUTPUT"
 
@@ -188,13 +192,20 @@ jobs:
           DIGEST: ${{ steps.digest.outputs.digest }}
           REPO: ${{ github.repository }}
         run: |
+          # This version's section of CHANGELOG.md, without its heading.
+          changes="$(awk -v v="$VERSION" '
+            index($0, "## [" v "] - ") == 1 { found = 1; next }
+            found && /^## \[/ { exit }
+            found && /^\[[^]]*\]: / { exit }
+            found { print }
+          ' CHANGELOG.md)"
+          [ -n "${changes//[[:space:]]/}" ] || { echo "::error::CHANGELOG.md section for $VERSION is empty"; exit 1; }
           cat > "$RUNNER_TEMP/notes.md" <<EOF
           <!-- Fill in before publishing (docs/08 §6): -->
           **Tested with**: CouchDB 3.5.x · Self-hosted LiveSync x.y.z
 
           ## Changes
-
-          -
+          $changes
 
           ## Image
 
@@ -215,7 +226,7 @@ jobs:
         with:
           draft: true
           prerelease: ${{ contains(needs.version.outputs.version, '-') }}
-          name: obsync ${{ needs.version.outputs.version }}
+          name: Obsync ${{ needs.version.outputs.version }}
           body_path: ${{ runner.temp }}/notes.md
           files: ${{ runner.temp }}/release/*
           fail_on_unmatched_files: true

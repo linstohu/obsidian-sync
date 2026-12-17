@@ -276,9 +276,12 @@ docker run --rm --privileged alpine sh -c 'echo kvm-clock > /sys/devices/system/
 
 **发布步骤**（维护者）：
 
-1. 修改 `Cargo.toml` 中的 `version`，提交。
+1. 准备版本，放在同一个提交里：
+   - 修改 `Cargo.toml` 中的 `version`；
+   - 在 `CHANGELOG.md` 顶部为这个版本新增一节，标题为 `## [X.Y.Z] - YYYY-MM-DD`，按“新增 / 变更 / 修复 / 安全”列出对用户有影响的改动；
+   - 重新生成 `web/openapi.json`（文档中的 `version` 来自 `Cargo.toml`）：`cargo run -p obsync -- openapi > web/openapi.json`。
 2. `git tag vX.Y.Z && git push origin vX.Y.Z`。
-3. 等待 `release` 工作流完成；在 GitHub 上打开草稿 Release，补上经过测试的 CouchDB 与 LiveSync 版本（§6），然后发布。
+3. 等待 `release` 工作流完成。草稿 Release 的“Changes”取自 `CHANGELOG.md` 中这个版本的一节；找不到这一节时工作流失败，不会发布任何东西。在 GitHub 上打开草稿 Release，补上经过测试的 CouchDB 与 LiveSync 版本（§6），然后发布。
 4. 只在第一次发布时：在 GitHub 的 Packages 页面打开 `obsync`，确认可见性为 Public。新建的 package 可能默认为私有，此时其他人拉取镜像会被拒绝。
 
 **工作流做的事**（`.github/workflows/release.yml`）：

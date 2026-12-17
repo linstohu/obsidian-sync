@@ -108,12 +108,11 @@ layouts behind a proxy, upgrades and backups.
 
 ## Status
 
-Obsync is feature-complete for its first release and covered by unit,
-integration and browser tests against a real CouchDB, run in CI on every push.
-The first tagged release is being prepared and real-device acceptance testing
-is in progress; see the [roadmap](docs/09-roadmap.md). Until 1.0, expect
-configuration and API changes between minor versions, always listed in the
-release notes.
+Obsync 1.0 is the first stable release. It is covered by unit, integration and
+browser tests against a real CouchDB, run in CI on every push, and in daily use
+with Self-hosted LiveSync on real devices. Within 1.x, configuration, data and
+the admin API stay compatible; the [changelog](CHANGELOG.md) lists every
+release, and the [roadmap](docs/09-roadmap.md) what comes next.
 
 ## Documentation
 
