@@ -376,6 +376,10 @@ crates/obsync/src/
   crypto/         摘要与常量时间比较、Argon2id、XChaCha20-Poly1305、随机数
   observe/        日志、指标、审计、告警、事件总线
 web/              控制台前端（构建产物由 obsync 内嵌）
+deploy/           参考部署：compose.yaml、配置示例、辅助脚本（obsync · init.sh · backup.sh · restore.sh）
+tests/e2e/        经 obsync 的 PouchDB 端到端复制
+scripts/          发布附件的生成（release-assets.sh）
+.github/workflows/ CI（ci.yml）与发布（release.yml），见 08 §2.5
 deploy/           参考部署：compose.yaml、示例配置
 docs/
 ```

@@ -12,6 +12,9 @@ obsync：自托管的 Obsidian 同步服务端。Rust 网关把 CouchDB 封装�
 - `web/` — 控制台前端（React + Vite + TypeScript）
 - `deploy/` — 参考部署
 - `docs/` — 设计文档（入口：`docs/README.md`）
+- `tests/e2e/` — 经 obsync 的 PouchDB 端到端复制
+- `scripts/` — 发布附件的生成
+- `.github/workflows/` — CI 与发布（`docs/08-deployment-operations.md` §2.5）
 
 ## 不可违背的安全约束
 

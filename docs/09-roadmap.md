@@ -11,7 +11,7 @@
 | M2 | 管理面（API） | 已实现，待部署验证 |
 | M3 | 控制台 | 已实现，待部署验证 |
 | M4 | 防护与运维 | 已实现，待部署验证 |
-| M5 | 交付：`init` / `doctor` / `backup`、指标、镜像、部署文档 | 未开始 |
+| M5 | 交付：`init` / `doctor` / `backup`、指标、镜像、部署文档 | 已实现，待第一次发布与真实 LiveSync 端到端测试 |
 
 ## 1. 里程碑
 
@@ -59,25 +59,27 @@
 - 指标与健康检查（已实现：`/healthz`、`/readyz`、`/metrics`，见 [08 §8](08-deployment-operations.md)）
 - 审计清理（已实现：按 `storage.audit_retention` 每天清理，见 [07 §5](07-data-model.md)）
 - 多架构镜像、SBOM 与签名、参考 `compose.yaml`（发布流程与 CI 已实现，见 [08 §2.5](08-deployment-operations.md)；待第一次发布验证）
-- 端到端测试（Playwright + 真实 LiveSync 流量）
-- 部署文档；更新部署的步骤与 compose 本地修改已写入 [08 §6.1](08-deployment-operations.md)
+- 端到端测试：
+  - Playwright 覆盖控制台关键流程、PouchDB 覆盖复制路径（已实现，在 CI 中运行，见 [08 §2.5](08-deployment-operations.md)）
+  - 真实 LiveSync 流量（未开始）。可用 LiveSync 官方的命令行版本 `ghcr.io/vrtmrz/livesync-cli`：它与插件共用同一套同步核心，可以在 CI 中完成写入、`rebuild`、`fetch`、双向同步与端到端加密
+- 部署文档（已完成：安装、`init`、`doctor`、升级、备份与恢复、发布、可观测性，见 [08](08-deployment-operations.md)）
 - 来自部署验证（2026-12-16，只重建 obsync 后容器 DNS 解析不了 `couchdb`，两个入口同时不可用，见 [08 §6.1](08-deployment-operations.md)）：
-  - 启动时连接 CouchDB 失败的错误区分名称解析失败、连接被拒与超时，并给出对应的排查提示（已实现，见 [08 §3.1](08-deployment-operations.md)）
+  - 等待 CouchDB 时区分名称解析失败、连接被拒、超时、拒绝凭据与版本过低，并给出对应的排查提示（已实现，见 [02 §4.5](02-architecture.md)、[08 §3.1](08-deployment-operations.md)）
   - `doctor` 检查 CouchDB 主机名能否解析、能否连接（已实现）
   - CouchDB 不可用时先开始监听：同步面返回 `503`，管理面可登录并显示 CouchDB 不可达（已实现，见 [02 §4.5](02-architecture.md)）
 
-## 2. 实现前需要用真实流量确认的事项
+## 2. 需要用真实流量确认的事项
 
-设计时无法从文档确定、必须拿真实的 LiveSync 和 CouchDB 验证的事项。已确认的写明了结论，未确认的写明了影响：
+无法从文档确定、必须拿真实的 LiveSync 和 CouchDB 验证的事项。已确认的写明了结论，未确认的写明了影响：
 
 | 事项 | 影响 | 里程碑 |
 |---|---|---|
 | LiveSync 实际调用的端点与查询参数全集 | 校准请求范围白名单。已按 LiveSync 源码与 PouchDB 9 端到端测试校准，并经真实插件（桌面端与移动端的拉取、实时同步）验收；验收中补充了 `_changes` 的 `revs`（见 [04 §4.5](04-sync-plane.md)）。以后新出现的被拒参数会以 `unsupported query parameter` 记入日志 | M1 |
 | LiveSync 是否访问 `/`、`/_session`、`/_node/_local/_config`，以及被拒绝时的表现 | 已确认：PouchDB 复制前读取 `GET /`，改为返回最小兼容响应（[04 §4.5](04-sync-plane.md)）；`/_node/_local/_config` 只由可选的配置检查面板访问，继续拒绝；不访问 `/_session` | M1 |
-| LiveSync 对 `401`、`429`、`502`、`503` 与 `Retry-After` 的处理 | 失败预算与熔断的实际体验 | M1 / M4 |
+| LiveSync 对 `401`、`429`、`502`、`503` 与 `Retry-After` 的处理 | 失败预算、熔断与启动未就绪（[02 §4.5](02-architecture.md)）时的实际体验。已知：PouchDB 在 `429` 后能自动恢复（`tests/e2e/limits.js`）；真实 LiveSync 未验证 | M1 / M4 / M5 |
 | LiveSync Setup URI 的编码格式 | 已确认：LiveSync 除加密的 Setup URI（`settings=`，需要口令，加密算法在 0.25.2 改变且与旧版不兼容）外，还接受**设置二维码**链接 `obsidian://setuplivesync?settingsQR=`，内容是按插件 `KeyIndexOfSettings` 排列、用 `encodeAnyArray`（npm `octagonal-wheels`）编码的数组，不加密。控制台二维码采用后者，只填远端类型与四项连接信息（[06 §3.3](06-admin-console.md)），编码由单元测试对照插件自带的解码器验证。待真实插件扫码验收；不支持 `settingsQR` 的旧版插件改为手动填写 | M3 |
-| `_bulk_docs` 流式检查 `_id` 的性能 | 是否需要调整检查方式 | M1 |
-| 参考 compose 整体启动（入口脚本与 `tini` 路径已在 3.5.3 镜像中确认；入口脚本以 root 读取共享卷后再降权） | 参考 compose 中“等待 obsync 生成密码”的启动方式能否成立 | M5 |
+| `_bulk_docs` 流式检查 `_id` 的性能 | 是否需要调整检查方式。M1 验收中的日常同步没有发现问题，大仓库的首次上传尚未测量 | M1 |
+| 参考 compose 整体启动 | 已确认：CouchDB 等待 obsync 生成的密码文件、入口脚本以 root 读取共享卷后降权，这一启动方式成立。已在 Debian 13 上的全新安装、更新重建、从源码部署与模拟的发布安装中反复验证，也是实际部署一直使用的方式 | M5 |
 
 ## 3. 风险
 
@@ -85,9 +87,10 @@
 
 | 风险 | 应对 |
 |---|---|
-| LiveSync 升级引入新的端点 | 白名单拒绝会在指标与审计中体现；发布说明维护兼容矩阵；端到端测试覆盖新版本 |
+| LiveSync 升级引入新的端点 | 白名单拒绝会在指标与审计中体现；发布说明写明经过测试的 LiveSync 版本；真实 LiveSync 端到端测试完成后，用它覆盖新版本 |
 | CouchDB 行为变化 | 固定测试的 CouchDB 版本；`doctor` 检查版本 |
-| 部署者忽略网络约定（例如映射了 5984） | `doctor` 检查；启动时尽力探测并告警 |
+| 发布流程尚未真正运行过 | 工作流已用 actionlint 检查，构建、多架构清单、SBOM 与发布附件已在本地模拟；arm64 原生构建、cosign 签名与 GHCR 推送要在第一次发布时确认（[08 §2.5](08-deployment-operations.md)） |
+| 部署者忽略网络约定（例如映射了 5984） | `doctor` 检查；obsync 就绪后从公开地址探测一次，CouchDB 应答时写 warn 日志与审计（[08 §3.1](08-deployment-operations.md)） |
 
 ## 4. 将来
 

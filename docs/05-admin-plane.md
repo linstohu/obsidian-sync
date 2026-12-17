@@ -79,7 +79,7 @@
 | GET | `/api/overview` | 健康状态、熔断状态、未确认告警数、仓库与设备统计、在线设备 |
 | GET | `/api/events` | SSE，见 §5 |
 
-- 概览：`{health: {control_store, couchdb}, breaker, unacknowledged_alerts, vaults: {total, provisioning, ready, disabled, resetting, deleting, failing}, devices: {total, active, disabled, online, never_seen}, online_devices}`；`breaker` 为 `{state, until, level}`：`state` 为 `closed`、`open` 或 `half_open`，`until` 是打开状态结束的时间（毫秒），`level` 是连续打开的次数；`online_devices` 最多 20 台。
+- 概览：`{health: {control_store, couchdb, not_ready}, breaker, unacknowledged_alerts, vaults: {total, provisioning, ready, disabled, resetting, deleting, failing}, devices: {total, active, disabled, online, never_seen}, online_devices}`；`breaker` 为 `{state, until, level}`：`state` 为 `closed`、`open` 或 `half_open`，`until` 是打开状态结束的时间（毫秒），`level` 是连续打开的次数；`online_devices` 最多 20 台。`not_ready` 在 obsync 就绪之前为 `{code, message, hint}`，就绪后为 `null`：`code` 是稳定的原因代码（列表见 [02 §4.5](02-architecture.md)），供控制台本地化；`message` 与 `hint` 是英文原文，与日志相同。
 
 ### 4.3 用户
 
@@ -164,7 +164,7 @@
 | GET | `/api/system` | 版本、配置摘要（不含机密）、CouchDB 版本与检查结果 |
 | POST | `/api/system/check` | 立即执行一次完整检查与调和 |
 
-- 系统：`{version, config, couchdb: {reachable, version, version_supported, minimum_version, node_config}}`。`config` 是配置摘要，不含任何机密文件路径；CouchDB 地址去掉用户信息。`node_config` 逐项列出调和器维护的节点配置及其当前值。
+- 系统：`{version, config, couchdb: {reachable, version, version_supported, minimum_version, node_config}, not_ready}`，`not_ready` 同概览。`config` 是配置摘要，不含任何机密文件路径；CouchDB 地址去掉用户信息。`node_config` 逐项列出调和器维护的节点配置及其当前值。
 - `POST /api/system/check` 请调和器立即执行一次完整调和（节点配置与所有仓库，忽略退避），并返回当前的系统信息；调和在后台进行，结果通过事件流与告警体现。
 
 ## 5. 事件流
