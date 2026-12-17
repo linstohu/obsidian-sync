@@ -9,6 +9,7 @@ import { z } from "zod";
 import { api, call } from "@/api/client";
 import { adminsQuery } from "@/api/queries";
 import { meQuery } from "@/auth/session";
+import { Avatar } from "@/components/avatar";
 import { Confirm } from "@/components/confirm";
 import { ErrorAlert } from "@/components/error-alert";
 import { PageHeader } from "@/components/page-header";
@@ -214,10 +215,11 @@ export function AdminsPage() {
                 <TableRow key={admin.id}>
                   <TableCell>
                     <div className="flex flex-wrap items-center gap-2">
+                      <Avatar seed={admin.id} className="size-6" />
                       <span className="font-medium">{admin.username}</span>
                       {self && <Badge variant="secondary">{t("admins.you")}</Badge>}
                       {admin.must_change_password && (
-                        <Badge variant="outline">{t("admins.mustChange")}</Badge>
+                        <Badge variant="warning">{t("admins.mustChange")}</Badge>
                       )}
                     </div>
                   </TableCell>

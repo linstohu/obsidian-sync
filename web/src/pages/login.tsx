@@ -9,6 +9,7 @@ import { ApiError, api, call } from "@/api/client";
 import { meQuery } from "@/auth/session";
 import { ErrorAlert } from "@/components/error-alert";
 import { LanguageSwitch } from "@/components/language-switch";
+import { LogoMark } from "@/components/logo";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
 import { Field, FieldError, FieldGroup, FieldLabel } from "@/components/ui/field";
@@ -58,8 +59,9 @@ export function LoginPage({ redirect }: { redirect: string | undefined }) {
 
   const busy = form.formState.isSubmitting;
   return (
-    <div className="flex min-h-svh flex-col items-center justify-center gap-6 bg-muted/40 p-6">
-      <Card className="w-full max-w-sm">
+    <div className="auth-backdrop flex min-h-svh flex-col items-center justify-center gap-6 p-6">
+      <LogoMark className="size-11 drop-shadow-sm" />
+      <Card className="w-full max-w-sm shadow-lg shadow-primary/5">
         <CardHeader>
           <CardTitle role="heading" aria-level={1} className="text-xl">
             {t("auth.title")}

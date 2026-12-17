@@ -25,6 +25,9 @@
   --color-input: var(--input);
   --color-border: var(--border);
   --color-destructive: var(--destructive);
+  --color-success: var(--success);
+  --color-warning: var(--warning);
+  --color-info: var(--info);
   --color-accent-foreground: var(--accent-foreground);
   --color-accent: var(--accent);
   --color-muted-foreground: var(--muted-foreground);
@@ -48,74 +51,104 @@
   --radius-4xl: calc(var(--radius) * 2.6);
 }
 
+/*
+ * obsync design tokens (docs/06 §5, "视觉规范"). Neutrals carry a faint cool
+ * tint; the brand colour is an Obsidian-like violet-indigo, used only for
+ * primary actions, the current navigation item, focus and links. Status
+ * colours come in pairs: the colour itself for text and icons, and the same
+ * colour at low opacity for backgrounds. Contrast of every pair is >= 4.5:1
+ * in both themes, also as text on its own tint (WCAG 1.4.3).
+ */
 :root {
-  --background: oklch(1 0 0);
-  --foreground: oklch(0.145 0 0);
+  --background: oklch(0.985 0.002 270);
+  --foreground: oklch(0.18 0.012 270);
   --card: oklch(1 0 0);
-  --card-foreground: oklch(0.145 0 0);
+  --card-foreground: oklch(0.18 0.012 270);
   --popover: oklch(1 0 0);
-  --popover-foreground: oklch(0.145 0 0);
-  --primary: oklch(0.205 0 0);
-  --primary-foreground: oklch(0.985 0 0);
-  --secondary: oklch(0.97 0 0);
-  --secondary-foreground: oklch(0.205 0 0);
-  --muted: oklch(0.97 0 0);
-  --muted-foreground: oklch(0.556 0 0);
-  --accent: oklch(0.97 0 0);
-  --accent-foreground: oklch(0.205 0 0);
+  --popover-foreground: oklch(0.18 0.012 270);
+  --primary: oklch(0.51 0.2 284);
+  --primary-foreground: oklch(0.99 0.004 284);
+  --secondary: oklch(0.965 0.004 270);
+  --secondary-foreground: oklch(0.24 0.014 270);
+  --muted: oklch(0.965 0.004 270);
+  --muted-foreground: oklch(0.52 0.014 270);
+  --accent: oklch(0.955 0.012 284);
+  --accent-foreground: oklch(0.24 0.014 270);
   /* obsync: red-700 rather than red-600, for 4.5:1 on its own tint (WCAG 1.4.3). */
   --destructive: oklch(0.505 0.213 27.518);
-  --border: oklch(0.922 0 0);
-  --input: oklch(0.922 0 0);
-  --ring: oklch(0.708 0 0);
-  --chart-1: oklch(0.87 0 0);
-  --chart-2: oklch(0.556 0 0);
-  --chart-3: oklch(0.439 0 0);
-  --chart-4: oklch(0.371 0 0);
-  --chart-5: oklch(0.269 0 0);
+  --success: oklch(0.5 0.12 155);
+  --warning: oklch(0.53 0.13 60);
+  --info: oklch(0.5 0.14 250);
+  --border: oklch(0.915 0.006 270);
+  --input: oklch(0.885 0.008 270);
+  --ring: oklch(0.51 0.2 284);
+  --chart-1: oklch(0.51 0.2 284);
+  --chart-2: oklch(0.6 0.14 250);
+  --chart-3: oklch(0.62 0.13 155);
+  --chart-4: oklch(0.7 0.13 60);
+  --chart-5: oklch(0.6 0.18 330);
   --radius: 0.625rem;
-  --sidebar: oklch(0.985 0 0);
-  --sidebar-foreground: oklch(0.145 0 0);
-  --sidebar-primary: oklch(0.205 0 0);
-  --sidebar-primary-foreground: oklch(0.985 0 0);
-  --sidebar-accent: oklch(0.97 0 0);
-  --sidebar-accent-foreground: oklch(0.205 0 0);
-  --sidebar-border: oklch(0.922 0 0);
-  --sidebar-ring: oklch(0.708 0 0);
+  --sidebar: oklch(0.975 0.003 270);
+  --sidebar-foreground: oklch(0.24 0.014 270);
+  --sidebar-primary: oklch(0.51 0.2 284);
+  --sidebar-primary-foreground: oklch(0.99 0.004 284);
+  --sidebar-accent: oklch(0.94 0.035 284);
+  --sidebar-accent-foreground: oklch(0.42 0.19 284);
+  --sidebar-border: oklch(0.915 0.006 270);
+  --sidebar-ring: oklch(0.51 0.2 284);
+  /* The login page's backdrop. */
+  --glow: oklch(0.51 0.2 284 / 9%);
 }
 
 .dark {
-  --background: oklch(0.145 0 0);
-  --foreground: oklch(0.985 0 0);
-  --card: oklch(0.205 0 0);
-  --card-foreground: oklch(0.985 0 0);
-  --popover: oklch(0.205 0 0);
-  --popover-foreground: oklch(0.985 0 0);
-  --primary: oklch(0.922 0 0);
-  --primary-foreground: oklch(0.205 0 0);
-  --secondary: oklch(0.269 0 0);
-  --secondary-foreground: oklch(0.985 0 0);
-  --muted: oklch(0.269 0 0);
-  --muted-foreground: oklch(0.708 0 0);
-  --accent: oklch(0.269 0 0);
-  --accent-foreground: oklch(0.985 0 0);
+  --background: oklch(0.16 0.006 270);
+  --foreground: oklch(0.97 0.003 270);
+  --card: oklch(0.2 0.008 270);
+  --card-foreground: oklch(0.97 0.003 270);
+  --popover: oklch(0.21 0.008 270);
+  --popover-foreground: oklch(0.97 0.003 270);
+  --primary: oklch(0.72 0.14 284);
+  --primary-foreground: oklch(0.18 0.03 284);
+  --secondary: oklch(0.26 0.01 270);
+  --secondary-foreground: oklch(0.97 0.003 270);
+  --muted: oklch(0.26 0.01 270);
+  --muted-foreground: oklch(0.72 0.012 270);
+  --accent: oklch(0.27 0.03 284);
+  --accent-foreground: oklch(0.97 0.003 270);
   --destructive: oklch(0.704 0.191 22.216);
-  --border: oklch(1 0 0 / 10%);
-  --input: oklch(1 0 0 / 15%);
-  --ring: oklch(0.556 0 0);
-  --chart-1: oklch(0.87 0 0);
-  --chart-2: oklch(0.556 0 0);
-  --chart-3: oklch(0.439 0 0);
-  --chart-4: oklch(0.371 0 0);
-  --chart-5: oklch(0.269 0 0);
-  --sidebar: oklch(0.205 0 0);
-  --sidebar-foreground: oklch(0.985 0 0);
-  --sidebar-primary: oklch(0.488 0.243 264.376);
-  --sidebar-primary-foreground: oklch(0.985 0 0);
-  --sidebar-accent: oklch(0.269 0 0);
-  --sidebar-accent-foreground: oklch(0.985 0 0);
-  --sidebar-border: oklch(1 0 0 / 10%);
-  --sidebar-ring: oklch(0.556 0 0);
+  --success: oklch(0.76 0.14 155);
+  --warning: oklch(0.8 0.13 75);
+  --info: oklch(0.76 0.11 250);
+  --border: oklch(1 0 0 / 9%);
+  --input: oklch(1 0 0 / 14%);
+  --ring: oklch(0.72 0.14 284);
+  --chart-1: oklch(0.72 0.14 284);
+  --chart-2: oklch(0.72 0.11 250);
+  --chart-3: oklch(0.74 0.13 155);
+  --chart-4: oklch(0.8 0.13 75);
+  --chart-5: oklch(0.72 0.16 330);
+  --sidebar: oklch(0.18 0.007 270);
+  --sidebar-foreground: oklch(0.93 0.004 270);
+  --sidebar-primary: oklch(0.72 0.14 284);
+  --sidebar-primary-foreground: oklch(0.18 0.03 284);
+  --sidebar-accent: oklch(0.27 0.045 284);
+  --sidebar-accent-foreground: oklch(0.9 0.06 284);
+  --sidebar-border: oklch(1 0 0 / 8%);
+  --sidebar-ring: oklch(0.72 0.14 284);
+  --glow: oklch(0.72 0.14 284 / 12%);
+}
+
+/* Sign-in and forced password change: a soft brand glow over a faint grid. */
+@utility auth-backdrop {
+  background-color: var(--background);
+  background-image:
+    radial-gradient(60rem 30rem at 50% -10%, var(--glow), transparent 70%),
+    linear-gradient(to right, oklch(from var(--foreground) l c h / 4%) 1px, transparent 1px),
+    linear-gradient(to bottom, oklch(from var(--foreground) l c h / 4%) 1px, transparent 1px);
+  background-size:
+    100% 100%,
+    2rem 2rem,
+    2rem 2rem;
 }
 
 @layer base {
@@ -131,5 +164,10 @@
   }
   html {
     @apply font-sans;
+    -webkit-font-smoothing: antialiased;
+    -moz-osx-font-smoothing: grayscale;
+  }
+  ::selection {
+    background: oklch(from var(--primary) l c h / 22%);
   }
 }

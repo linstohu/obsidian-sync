@@ -4,6 +4,7 @@ import { useTranslation } from "react-i18next";
 import { toast } from "sonner";
 import { meQuery } from "@/auth/session";
 import { LanguageSwitch } from "@/components/language-switch";
+import { LogoMark } from "@/components/logo";
 import { PasswordForm } from "@/components/password-form";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
 
@@ -13,8 +14,9 @@ export function ForcedPasswordPage() {
   const queryClient = useQueryClient();
   const navigate = useNavigate();
   return (
-    <div className="flex min-h-svh flex-col items-center justify-center gap-6 bg-muted/40 p-6">
-      <Card className="w-full max-w-md">
+    <div className="auth-backdrop flex min-h-svh flex-col items-center justify-center gap-6 p-6">
+      <LogoMark className="size-11 drop-shadow-sm" />
+      <Card className="w-full max-w-md shadow-lg shadow-primary/5">
         <CardHeader>
           <CardTitle role="heading" aria-level={1} className="text-xl">
             {t("password.forcedTitle")}

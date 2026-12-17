@@ -10,8 +10,8 @@ export function DevicePresence({ device }: { device: Schemas["DeviceView"] }) {
   }
   if (device.online) {
     return (
-      <Badge variant="secondary">
-        <span className="size-2 rounded-full bg-emerald-500" aria-hidden />
+      <Badge variant="success">
+        <span className="size-1.5 rounded-full bg-current" aria-hidden />
         {t("devices.online")}
       </Badge>
     );

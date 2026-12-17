@@ -8,7 +8,7 @@ export function LanguageSwitch() {
     <label className="flex items-center gap-2 text-sm">
       <span className="text-muted-foreground">{t("language.label")}</span>
       <select
-        className="rounded-md border border-input bg-background px-2 py-1"
+        className="h-8 rounded-md border border-input bg-card px-2.5 text-sm shadow-xs outline-none focus-visible:border-ring focus-visible:ring-3 focus-visible:ring-ring/50"
         value={i18n.language}
         onChange={(event) => setLanguage(event.target.value as Language)}
       >

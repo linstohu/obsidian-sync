@@ -42,7 +42,7 @@ export type User = Schemas["UserSummary"];
 export function UserStatus({ status }: { status: string }) {
   const { t } = useTranslation();
   return (
-    <Badge variant={status === "active" ? "secondary" : "outline"}>
+    <Badge variant={status === "active" ? "success" : "outline"}>
       {status === "active" || status === "disabled" ? t(`userStatus.${status}`) : status}
     </Badge>
   );

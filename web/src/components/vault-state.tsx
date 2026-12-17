@@ -24,7 +24,10 @@ export function VaultState({
   );
   const label = known ? t(`vaultState.${vault.state as "ready"}`) : vault.state;
   return (
-    <Badge variant={vault.state === "ready" ? "default" : "secondary"}>
+    <Badge
+      variant={vault.state === "ready" ? "success" : BUSY.has(vault.state) ? "info" : "secondary"}
+    >
+      {vault.state === "ready" && <span className="size-1.5 rounded-full bg-current" aria-hidden />}
       {BUSY.has(vault.state) && <LoaderCircleIcon className="animate-spin" />}
       {label}
     </Badge>

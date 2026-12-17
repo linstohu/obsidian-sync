@@ -29,9 +29,9 @@ export function strength(password: string): Strength {
 const LEVEL: Record<Strength, number> = { short: 1, fair: 2, good: 3, strong: 4 };
 const COLOR: Record<Strength, string> = {
   short: "bg-destructive",
-  fair: "bg-amber-500",
-  good: "bg-emerald-500",
-  strong: "bg-emerald-600",
+  fair: "bg-warning",
+  good: "bg-success/70",
+  strong: "bg-success",
 };
 
 const schema = z

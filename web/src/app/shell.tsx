@@ -21,7 +21,9 @@ import { useEffect } from "react";
 import { useTranslation } from "react-i18next";
 import { overviewQuery } from "@/api/queries";
 import { logout, meQuery } from "@/auth/session";
+import { Avatar } from "@/components/avatar";
 import { CommandPalette } from "@/components/command-palette";
+import { Logo } from "@/components/logo";
 import {
   DropdownMenu,
   DropdownMenuContent,
@@ -116,12 +118,7 @@ function AccountMenu() {
       <DropdownMenuTrigger asChild>
         {/* The visible name starts the accessible name (WCAG 2.5.3). */}
         <SidebarMenuButton size="lg">
-          <div
-            aria-hidden
-            className="flex size-8 items-center justify-center rounded-md bg-sidebar-primary text-sm font-semibold text-sidebar-primary-foreground uppercase"
-          >
-            {me?.username.slice(0, 1)}
-          </div>
+          <Avatar seed={me?.id} />
           <span className="truncate font-medium">{me?.username}</span>
           <span className="sr-only">, {t("nav.menu")}</span>
           <ChevronsUpDownIcon className="ml-auto" />
@@ -261,9 +258,7 @@ export function Shell() {
     <SidebarProvider>
       <Sidebar collapsible="icon">
         <SidebarHeader>
-          <div className="flex h-8 items-center gap-2 px-2 font-heading text-lg font-semibold group-data-[collapsible=icon]:hidden">
-            {t("app.name")}
-          </div>
+          <Logo name={t("app.name")} className="h-8 px-1.5 group-data-[collapsible=icon]:hidden" />
         </SidebarHeader>
         <SidebarContent>
           <NavGroup

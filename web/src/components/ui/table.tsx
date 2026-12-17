@@ -9,7 +9,7 @@ function Table({ className, ...props }: React.ComponentProps<"table">) {
         // Narrow screens show rows as cards (docs/06 §1.8); the roles keep the
         // table's semantics, which `display: block` would otherwise drop.
         role="table"
-        className={cn("w-full caption-bottom text-sm max-md:block", className)}
+        className={cn("w-full caption-bottom text-sm tabular-nums max-md:block", className)}
         {...props}
       />
     </div>
@@ -68,7 +68,7 @@ function TableHead({ className, ...props }: React.ComponentProps<"th">) {
       data-slot="table-head"
       role="columnheader"
       className={cn(
-        "h-10 px-2 text-left align-middle font-medium whitespace-nowrap text-foreground [&:has([role=checkbox])]:pr-0",
+        "h-10 px-2 text-left align-middle text-xs font-medium tracking-wide whitespace-nowrap text-muted-foreground [&:has([role=checkbox])]:pr-0",
         className,
       )}
       {...props}

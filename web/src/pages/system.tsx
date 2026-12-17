@@ -71,7 +71,7 @@ export function SystemPage() {
               <dd className="flex flex-wrap items-center gap-2">
                 {couchdb.reachable ? (
                   <Badge variant="secondary">
-                    <CircleCheckIcon className="text-emerald-700 dark:text-emerald-400" />
+                    <CircleCheckIcon className="text-success" />
                     {t("system.reachable")}
                   </Badge>
                 ) : (
@@ -153,7 +153,7 @@ export function SystemPage() {
                     <TableCell>
                       {row.ok ? (
                         <CircleCheckIcon
-                          className="size-4 text-emerald-700 dark:text-emerald-400"
+                          className="size-4 text-success"
                           aria-label={t("common.ok")}
                         />
                       ) : (
