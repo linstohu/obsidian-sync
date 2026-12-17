@@ -4,7 +4,8 @@
     "title": "obsync admin API",
     "description": "Admin plane API. Errors use the `ErrorBody` envelope with a stable `code`. Writes require a same-origin `Origin` header; see docs/05-admin-plane.md.",
     "license": {
-      "name": ""
+      "name": "Apache-2.0",
+      "identifier": "Apache-2.0"
     },
     "version": "0.1.0"
   },
