@@ -312,7 +312,7 @@ cosign verify ghcr.io/linstohu/obsync:X.Y.Z \
 docker buildx imagetools inspect ghcr.io/linstohu/obsync:X.Y.Z --format '{{ json (index .SBOM "linux/amd64").SPDX }}'
 ```
 
-**CI**（`.github/workflows/ci.yml`）：推送到 `main` 与每个 Pull Request 都执行上表“检查”一行的全部内容；`release` 工作流复用它。
+**CI**（`.github/workflows/ci.yml`）：推送到 `main` 与每个 Pull Request 都执行上表“检查”一行的全部内容；`release` 工作流复用它。只改动文档的提交不触发 CI：改动的文件全部是 Markdown（`*.md`）、`docs/` 下的文件或 `LICENSE` 时跳过；发布时仍然执行全部检查。Rust 的编译结果按 `Cargo.lock` 与工具链版本缓存，未变化的依赖不重复编译。
 
 ## 3. 配置参考
 
