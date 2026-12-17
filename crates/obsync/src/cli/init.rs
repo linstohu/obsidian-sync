@@ -141,7 +141,7 @@ pub(super) fn main(dir: &Path, host_ip: Option<IpAddr>, force: bool) -> anyhow::
     }
     writeln!(
         out,
-        "\nNext, in the deploy/ directory:\n  docker compose up -d --build\n  \
+        "\nNext, in the directory of compose.yaml:\n  docker compose up -d\n  \
          docker compose logs obsync    # the initial administrator password, shown once"
     )?;
     Ok(())

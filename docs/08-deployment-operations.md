@@ -80,17 +80,21 @@ admin.access = "private"，trusted_proxies = [代理地址]，allowed_cidrs = [�
 
 其余机密（CouchDB 管理员密码、主密钥、初始管理员密码）全部在首次启动时自动生成。
 
-> **当前状态**：镜像尚未发布，请按 **§2.3 从源码部署**。下面是镜像发布后的预期方式，供参考：
+> **当前状态**：发布流程已就绪（§2.5），第一个版本发布之前，请按 **§2.3 从源码部署**。发布之后用发布的镜像安装，不需要源码，也不需要在本机编译：
 >
-> ```
-> $ mkdir obsync && cd obsync
-> $ curl -fsSLO https://<发布地址>/compose.yaml
-> $ curl -fsSLO https://<发布地址>/config.toml     # 修改 sync.public_url 与 admin.access
-> $ docker compose up -d
-> $ docker compose logs obsync                    # 首次启动时显示一次初始管理员密码
+> ```sh
+> mkdir obsync && cd obsync
+> base=https://github.com/linstohu/obsidian-sync/releases/latest/download
+> for f in compose.yaml config.example.toml obsync init.sh backup.sh restore.sh; do
+>   curl -fsSLO "$base/$f"
+> done
+> chmod +x obsync init.sh backup.sh restore.sh
+> ./init.sh                      # 回答问题生成 config.toml（§4.2）；或 cp config.example.toml config.toml 后手动修改
+> docker compose up -d
+> docker compose logs obsync     # 首次启动时显示一次初始管理员密码
 > ```
 >
-> `config.toml` 也可以用 `obsync init` 回答问题生成（§4.2，现在从源码部署时用 `deploy/init.sh`）。
+> 这个目录与源码中的 `deploy/` 用法相同，本文其余部分的命令都在其中执行。
 
 ### 2.1 首次启动时自动生成的内容
 
@@ -265,6 +269,47 @@ docker run --rm --privileged alpine sh -c 'echo kvm-clock > /sys/devices/system/
 
 - **推荐**：把服务端部署在 Linux 机器上（局域网中的机器或云服务器），Mac 上的 Obsidian 只作为客户端连接。这与真实部署一致。
 - 尝试其他 Docker 运行环境（例如 Docker Desktop），先用上面的命令检查时钟源，不是只有 `tsc` 再部署。此组合未经验证。
+
+### 2.5 发布的镜像
+
+**一句话**：推送 `vX.Y.Z` 标签后，GitHub Actions 检查、构建、签名并发布镜像 `ghcr.io/linstohu/obsync`，同时生成一个草稿 Release，写好发布说明后手动发布。
+
+**发布步骤**（维护者）：
+
+1. 修改 `Cargo.toml` 中的 `version`，提交。
+2. `git tag vX.Y.Z && git push origin vX.Y.Z`。
+3. 等待 `release` 工作流完成；在 GitHub 上打开草稿 Release，补上经过测试的 CouchDB 与 LiveSync 版本（§6），然后发布。
+4. 只在第一次发布时：在 GitHub 的 Packages 页面打开 `obsync`，确认可见性为 Public。新建的 package 可能默认为私有，此时其他人拉取镜像会被拒绝。
+
+**工作流做的事**（`.github/workflows/release.yml`）：
+
+| 步骤 | 内容 |
+|---|---|
+| 版本核对 | 标签必须等于 `Cargo.toml` 的版本，否则失败，不发布任何东西 |
+| 检查 | 与 CI 相同：`cargo fmt`、`clippy`、全部测试（含真实 CouchDB）、控制台检查、PouchDB 与 Playwright 端到端测试 |
+| 构建 | `linux/amd64` 与 `linux/arm64` 各在对应架构的机器上原生构建（不用 QEMU 模拟：模拟编译 Rust 慢数十倍），再合并为一个多架构镜像 |
+| SBOM 与来源证明 | 由 BuildKit 生成 SPDX 格式的 SBOM 和构建来源证明（provenance），附在镜像中。二进制用 `cargo auditable` 构建，依赖清单嵌在二进制里，所以 SBOM 除基础镜像的 Debian 包外，还列出编译进 obsync 的全部 Rust crate。控制台的前端依赖打包在二进制内，不在 SBOM 中 |
+| 签名 | 用 cosign 无密钥签名（GitHub OIDC 身份），签名对象是多架构镜像的摘要 |
+| 标签 | `X.Y.Z`、`X.Y` 与 `latest`；预发布版本（如 `1.2.0-rc.1`）只打它自己的标签 |
+| Release | 草稿 Release 附带 `compose.yaml`（由 `deploy/compose.yaml` 生成：去掉本地构建，镜像固定为本版本的摘要）、`config.example.toml`、`obsync`、`init.sh`、`backup.sh`、`restore.sh` 与 `SHA256SUMS` |
+
+发布的 `compose.yaml` 用 `镜像:版本@摘要` 引用镜像：即使有人改动了标签，拉取到的仍是这次构建、签过名的镜像。升级就是换成新版本的 `compose.yaml`（§6.1）。
+
+**验证签名**：
+
+```sh
+cosign verify ghcr.io/linstohu/obsync:X.Y.Z \
+  --certificate-oidc-issuer https://token.actions.githubusercontent.com \
+  --certificate-identity-regexp '^https://github\.com/linstohu/obsidian-sync/\.github/workflows/release\.yml@refs/tags/v'
+```
+
+**查看 SBOM**：
+
+```sh
+docker buildx imagetools inspect ghcr.io/linstohu/obsync:X.Y.Z --format '{{ json (index .SBOM "linux/amd64").SPDX }}'
+```
+
+**CI**（`.github/workflows/ci.yml`）：推送到 `main` 与每个 Pull Request 都执行上表“检查”一行的全部内容；`release` 工作流复用它。
 
 ## 3. 配置参考
 
@@ -548,7 +593,7 @@ warn  listeners      nothing accepts connections at 127.0.0.1:8081 (admin plane)
 
 其余配置项保持示例中的默认值与注释。生成前，`init` 用与启动相同的规则校验结果（§3.1），并显示摘要请你确认。
 
-**不会覆盖已有文件**：`config.toml` 已存在时拒绝（`--force` 先备份再生成）；`compose.override.yaml` 已存在时不改动它，而是显示需要的内容请你自己合并。生成后照常 `docker compose up -d --build`。
+**不会覆盖已有文件**：`config.toml` 已存在时拒绝（`--force` 先备份再生成）；`compose.override.yaml` 已存在时不改动它，而是显示需要的内容请你自己合并。生成后执行 `docker compose up -d`：`init.sh` 已经构建（从源码）或拉取（发布版本）了镜像，不需要 `--build`。
 
 ## 5. CouchDB 要求
 
@@ -593,6 +638,15 @@ git pull
 docker compose down            # 不要加 -v
 docker compose up -d --build
 docker compose logs -f obsync  # 出现 obsync ready 后按 Ctrl+C
+```
+
+用发布的镜像安装时（§2.5），把第一行换成下载新版本的 `compose.yaml`，`up` 时不需要 `--build`（脚本有更新时一并下载）：
+
+```sh
+curl -fsSLO https://github.com/linstohu/obsidian-sync/releases/latest/download/compose.yaml
+docker compose pull
+docker compose down
+docker compose up -d
 ```
 
 **确认两个入口都在监听**（在部署机器上执行；返回任意 HTTP 状态码即可，`000` 表示没有在监听）：

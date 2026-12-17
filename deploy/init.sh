@@ -6,7 +6,7 @@
 #   deploy/init.sh            # refuses when config.toml exists
 #   deploy/init.sh --force    # moves an existing config.toml aside first
 #
-# Builds the obsync image first, then runs `obsync init` in a throwaway
+# Builds (from source) or pulls (a release) the obsync image first, then runs `obsync init` in a throwaway
 # container as the current user, so the files belong to you.
 set -euo pipefail
 
@@ -15,11 +15,18 @@ compose=(docker compose -f "$script_dir/compose.yaml")
 [ -f "$script_dir/compose.override.yaml" ] && compose+=(-f "$script_dir/compose.override.yaml")
 
 # The image named in compose.yaml for the obsync service.
-image="$("${compose[@]}" config --images | grep -m1 '^obsync' || true)"
+image="$("${compose[@]}" config --images obsync 2>/dev/null | head -n1 || true)"
 [ -n "$image" ] || { echo "init.sh: no obsync image in compose.yaml" >&2; exit 1; }
 
-echo "Building $image (the first build takes 5-15 minutes)..." >&2
-"${compose[@]}" build obsync >&2
+# From source, compose.yaml builds the image; a released compose.yaml
+# names a published one (docs/08 §2.5).
+if "${compose[@]}" config | grep -qE '^    build:'; then
+  echo "Building $image (the first build takes 5-15 minutes)..." >&2
+  "${compose[@]}" build obsync >&2
+else
+  echo "Pulling $image..." >&2
+  "${compose[@]}" pull obsync >&2
+fi
 
 # This host's LAN address, offered as the default answer.
 host_ip="$(hostname -I 2>/dev/null | awk '{print $1}' || true)"

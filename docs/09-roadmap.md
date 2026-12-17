@@ -58,7 +58,7 @@
 - 备份与恢复：`obsync backup` / `restore` 与 `deploy/backup.sh` / `restore.sh`，运行中备份控制存储与 CouchDB 数据（已实现，见 [08 §7](08-deployment-operations.md)）
 - 指标与健康检查（已实现：`/healthz`、`/readyz`、`/metrics`，见 [08 §8](08-deployment-operations.md)）
 - 审计清理（已实现：按 `storage.audit_retention` 每天清理，见 [07 §5](07-data-model.md)）
-- 多架构镜像、SBOM 与签名、参考 `compose.yaml`
+- 多架构镜像、SBOM 与签名、参考 `compose.yaml`（发布流程与 CI 已实现，见 [08 §2.5](08-deployment-operations.md)；待第一次发布验证）
 - 端到端测试（Playwright + 真实 LiveSync 流量）
 - 部署文档；更新部署的步骤与 compose 本地修改已写入 [08 §6.1](08-deployment-operations.md)
 - 来自部署验证（2026-12-16，只重建 obsync 后容器 DNS 解析不了 `couchdb`，两个入口同时不可用，见 [08 §6.1](08-deployment-operations.md)）：
