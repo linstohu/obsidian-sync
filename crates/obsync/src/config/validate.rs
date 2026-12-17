@@ -211,11 +211,18 @@ impl Config {
         if self.storage.audit_retention < MIN_AUDIT_RETENTION {
             errors.push("storage.audit_retention must be at least 1 day".to_owned());
         }
+        let reminder = self.storage.backup_reminder;
+        if !reminder.is_zero() && reminder < MIN_BACKUP_REMINDER {
+            errors.push("storage.backup_reminder must be 0s (off) or at least 1 day".to_owned());
+        }
     }
 }
 
 /// Shortest accepted `storage.audit_retention`.
 const MIN_AUDIT_RETENTION: std::time::Duration = std::time::Duration::from_secs(24 * 60 * 60);
+
+/// Shortest accepted `storage.backup_reminder` other than zero.
+const MIN_BACKUP_REMINDER: std::time::Duration = std::time::Duration::from_secs(24 * 60 * 60);
 
 fn check_admin_url_scheme(errors: &mut Vec<String>, url: &Url) {
     if !matches!(url.scheme(), "http" | "https") {
@@ -456,6 +463,30 @@ mod tests {
         ))
         .unwrap();
         assert_eq!(config.storage.audit_retention.as_secs(), 30 * 24 * 60 * 60);
+    }
+
+    #[test]
+    fn backup_reminder_is_off_or_at_least_a_day() {
+        let config = parse(PRIVATE).unwrap();
+        assert_eq!(config.storage.backup_reminder.as_secs(), 30 * 24 * 60 * 60);
+        for (value, ok) in [
+            ("0s", true),
+            ("1day", true),
+            ("90days", true),
+            ("12h", false),
+        ] {
+            let config = parse(&format!(
+                "{PRIVATE}\n[storage]\nbackup_reminder = \"{value}\"\n"
+            ))
+            .unwrap();
+            match config.validate() {
+                Ok(_) => assert!(ok, "{value} should be rejected"),
+                Err(error) => {
+                    assert!(!ok, "{value}: {error}");
+                    assert!(error.to_string().contains("backup_reminder"), "{error}");
+                }
+            }
+        }
     }
 
     #[test]

@@ -53,6 +53,9 @@ const MASTER_KEY_CHECK_AAD: &str = "meta:master_key_check";
 
 const META_MASTER_KEY_CHECK: &str = "master_key_check";
 const META_INSTALLATION_ID: &str = "installation_id";
+const META_INSTALLED_AT: &str = "installed_at";
+const META_LAST_BACKUP_AT: &str = "last_backup_at";
+const META_BACKUP_SNOOZED_UNTIL: &str = "backup_reminder_snoozed_until";
 
 #[derive(Debug, thiserror::Error)]
 pub enum StoreError {
@@ -291,6 +294,91 @@ impl Store {
     pub async fn installation_id(&self) -> Result<String, StoreError> {
         self.meta_get_or_insert(META_INSTALLATION_ID, &uuid::Uuid::now_v7().to_string())
             .await
+    }
+
+    /// When this installation was first used (ms), recorded on first ask.
+    /// Stores from before this was recorded take their first administrator's
+    /// creation time.
+    pub async fn installed_at(&self) -> Result<i64, StoreError> {
+        if let Some(at) = self.meta_i64(META_INSTALLED_AT).await? {
+            return Ok(at);
+        }
+        let first: Option<i64> = sqlx::query_scalar("SELECT MIN(created_at) FROM admins")
+            .fetch_one(&self.pool)
+            .await?;
+        let at = first.unwrap_or_else(crate::domain::time::now_ms);
+        let stored = self
+            .meta_get_or_insert(META_INSTALLED_AT, &at.to_string())
+            .await?;
+        stored
+            .parse()
+            .map_err(|_| StoreError::CorruptMeta(META_INSTALLED_AT))
+    }
+
+    /// The last successful backup (ms), if any (docs/08 §7.1).
+    pub async fn last_backup_at(&self) -> Result<Option<i64>, StoreError> {
+        self.meta_i64(META_LAST_BACKUP_AT).await
+    }
+
+    /// Records the last successful backup; `None` forgets it.
+    pub async fn set_last_backup_at(&self, at: Option<i64>) -> Result<(), StoreError> {
+        self.meta_set(META_LAST_BACKUP_AT, at).await
+    }
+
+    /// Until when administrators dismissed the backup reminder (ms).
+    pub async fn backup_reminder_snoozed_until(&self) -> Result<Option<i64>, StoreError> {
+        self.meta_i64(META_BACKUP_SNOOZED_UNTIL).await
+    }
+
+    /// Dismisses the backup reminder until `until` (ms), recording `audit`
+    /// in the same transaction.
+    pub async fn snooze_backup_reminder(
+        &self,
+        until: i64,
+        audit: &audit::AuditRecord<'_>,
+    ) -> Result<(), StoreError> {
+        let mut tx = self.pool.begin().await?;
+        sqlx::query(
+            "INSERT INTO meta (key, value) VALUES (?, ?) \
+             ON CONFLICT (key) DO UPDATE SET value = excluded.value",
+        )
+        .bind(META_BACKUP_SNOOZED_UNTIL)
+        .bind(until.to_string())
+        .execute(&mut *tx)
+        .await?;
+        audit::append(&mut tx, audit).await?;
+        tx.commit().await?;
+        Ok(())
+    }
+
+    async fn meta_i64(&self, key: &'static str) -> Result<Option<i64>, StoreError> {
+        self.meta_get(key)
+            .await?
+            .map(|value| value.parse().map_err(|_| StoreError::CorruptMeta(key)))
+            .transpose()
+    }
+
+    /// Sets `key` to `value`, or removes it for `None`.
+    async fn meta_set(&self, key: &str, value: Option<i64>) -> Result<(), StoreError> {
+        match value {
+            Some(value) => {
+                sqlx::query(
+                    "INSERT INTO meta (key, value) VALUES (?, ?) \
+                     ON CONFLICT (key) DO UPDATE SET value = excluded.value",
+                )
+                .bind(key)
+                .bind(value.to_string())
+                .execute(&self.pool)
+                .await?;
+            }
+            None => {
+                sqlx::query("DELETE FROM meta WHERE key = ?")
+                    .bind(key)
+                    .execute(&self.pool)
+                    .await?;
+            }
+        }
+        Ok(())
     }
 }
 

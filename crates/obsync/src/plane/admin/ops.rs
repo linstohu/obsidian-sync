@@ -6,6 +6,7 @@ use std::sync::Arc;
 use axum::{
     Extension, Json,
     extract::{Path, State},
+    http::StatusCode,
 };
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
@@ -21,7 +22,13 @@ use crate::{
     config::Config,
     domain::time::now_ms,
     reconcile::{MIN_COUCHDB_VERSION, NODE_CONFIG, version_supported},
-    service::{Page, admin_auth::Session, fetch_size, readiness::NotReady},
+    service::{
+        Page,
+        admin_auth::Session,
+        backup_reminder::{BackupStatus, DismissError},
+        fetch_size,
+        readiness::NotReady,
+    },
     store::{
         AlertFilter, AlertRow, AuditFilter, AuditRow, DeviceCounts, DeviceFilter, VaultCounts,
     },
@@ -65,6 +72,7 @@ pub fn config_summary(config: &Config) -> Value {
         "storage": {
             "path": config.storage.path,
             "audit_retention_days": config.storage.audit_retention.as_secs() / 86_400,
+            "backup_reminder_days": config.storage.backup_reminder.as_secs() / 86_400,
         },
     })
 }
@@ -93,6 +101,8 @@ async fn health(state: &AdminState) -> Health {
 #[derive(Debug, Serialize, utoipa::ToSchema)]
 pub struct Overview {
     health: Health,
+    /// The backup reminder (docs/06 §3.1).
+    backup: BackupStatus,
     /// The sync plane's circuit breaker.
     breaker: BreakerView,
     unacknowledged_alerts: i64,
@@ -115,6 +125,7 @@ pub async fn overview(State(state): State<Arc<AdminState>>) -> ApiResult<Json<Ov
         .await?;
     Ok(Json(Overview {
         health: health(&state).await,
+        backup: state.backup_reminder.status().await?,
         breaker: state.runtime.breaker.view(),
         unacknowledged_alerts: state.store.unacked_open_alerts().await?,
         vaults: state.store.vault_counts().await?,
@@ -149,6 +160,8 @@ pub struct SystemView {
     couchdb: CouchStatus,
     /// Why obsync is not ready yet (docs/02 §4.5); absent once ready.
     not_ready: Option<NotReady>,
+    /// The backup reminder; absent when the control store cannot be read.
+    backup: Option<BackupStatus>,
 }
 
 async fn system_view(state: &AdminState) -> SystemView {
@@ -193,6 +206,7 @@ async fn system_view(state: &AdminState) -> SystemView {
         config: state.config_summary.clone(),
         couchdb,
         not_ready: state.runtime.readiness.reason(),
+        backup: state.backup_reminder.status().await.ok(),
     }
 }
 
@@ -209,6 +223,28 @@ pub async fn system_check(State(state): State<Arc<AdminState>>) -> Json<SystemVi
         handle.full_pass();
     }
     Json(system_view(&state).await)
+}
+
+/// Dismisses a due backup reminder for one interval (docs/06 §3.1).
+#[utoipa::path(post, path = "/api/backup/reminder/dismiss", tag = "system", responses((status = 200, description = "Dismissed until one interval from now", body = BackupStatus), (status = 409, description = "`not_due`: the reminder is not due or is off", body = ErrorBody), (status = "default", description = "Error", body = ErrorBody)))]
+pub async fn dismiss_backup_reminder(
+    State(state): State<Arc<AdminState>>,
+    context: Context,
+    Extension(session): Extension<Session>,
+) -> ApiResult<Json<BackupStatus>> {
+    match state
+        .backup_reminder
+        .dismiss(context.actor(&session.admin_id))
+        .await
+    {
+        Ok(status) => Ok(Json(status)),
+        Err(DismissError::NotDue) => Err(ApiError::new(
+            StatusCode::CONFLICT,
+            "not_due",
+            "the backup reminder is not due",
+        )),
+        Err(DismissError::Store(error)) => Err(error.into()),
+    }
 }
 
 #[derive(Debug, Deserialize, utoipa::IntoParams)]

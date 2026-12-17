@@ -8,7 +8,8 @@ import {
 } from "lucide-react";
 import type { ReactNode } from "react";
 import { useTranslation } from "react-i18next";
-import type { Schemas } from "@/api/client";
+import { toast } from "sonner";
+import { api, call, type Schemas } from "@/api/client";
 import { openAlertsQuery, overviewQuery, recentAuditQuery, systemQuery } from "@/api/queries";
 import { AlertItem } from "@/components/alert-item";
 import { ErrorAlert } from "@/components/error-alert";
@@ -18,6 +19,7 @@ import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Skeleton } from "@/components/ui/skeleton";
 import { actorLabel, auditSentence } from "@/lib/describe";
 import { formatRelative } from "@/lib/format";
+import { useAction } from "@/lib/use-action";
 import { cn } from "@/lib/utils";
 import { CreateVaultDialog } from "./vaults";
 
@@ -175,13 +177,28 @@ function Activity() {
   );
 }
 
-type Step = { key: string; title: string; body: string; done: boolean; problem?: boolean };
+type Step = {
+  key: string;
+  title: string;
+  body: string;
+  done: boolean;
+  problem?: boolean;
+  /** Needs attention but nothing is broken (the backup reminder). */
+  warning?: boolean;
+  /** A command for the deployer to run on the host. */
+  command?: string;
+};
+
+type Translate = (key: string, options?: Record<string, unknown>) => string;
+
+/** What docs/08 §7.1 suggests running; shown with the backup reminder. */
+const BACKUP_COMMAND = "./backup.sh ~/obsync-backups";
 
 /** docs/06-admin-console.md §3.1: hidden once every step is done. */
 export function checklistSteps(
   overview: Overview,
   system: System | undefined,
-  t: (key: string) => string,
+  t: Translate,
 ): Step[] {
   const couch = system?.couchdb;
   const couchOk =
@@ -191,7 +208,7 @@ export function checklistSteps(
   const sync = (system?.config as { sync?: { public_url?: string } } | undefined)?.sync;
   const httpsSync = sync?.public_url?.startsWith("https://") ?? true;
   const systemOk = couchOk && httpsSync;
-  return [
+  const steps: Step[] = [
     {
       key: "system",
       title: t("checklist.system"),
@@ -222,12 +239,35 @@ export function checklistSteps(
       done: overview.devices.total - overview.devices.never_seen > 0,
     },
   ];
+  // docs/06-admin-console.md §3.1: only while the reminder is due.
+  if (overview.backup.due) {
+    const last = overview.backup.last_at;
+    steps.push({
+      key: "backup",
+      title: t("checklist.backup"),
+      body:
+        last == null
+          ? t("checklist.backupNever")
+          : t("checklist.backupOverdue", { ago: formatRelative(last) }),
+      done: false,
+      warning: true,
+      command: BACKUP_COMMAND,
+    });
+  }
+  return steps;
 }
 
 function Checklist({ overview }: { overview: Overview }) {
   const { t } = useTranslation();
   const system = useQuery(systemQuery).data;
-  const steps = checklistSteps(overview, system, t as (key: string) => string);
+  const steps = checklistSteps(overview, system, t as unknown as Translate);
+  const dismiss = useAction({
+    run: () => call(api.POST("/api/backup/reminder/dismiss")),
+    invalidates: [["overview"], ["system"]],
+    onSuccess: (status) => {
+      toast.success(t("checklist.backupDismissed", { count: status.reminder_days }));
+    },
+  });
   const done = steps.filter((step) => step.done).length;
   if (system && done === steps.length) return null;
   return (
@@ -243,7 +283,7 @@ function Checklist({ overview }: { overview: Overview }) {
           {steps.map((step) => {
             const Icon = step.done
               ? CircleCheckIcon
-              : step.problem
+              : step.problem || step.warning
                 ? CircleAlertIcon
                 : CircleDashedIcon;
             return (
@@ -255,7 +295,9 @@ function Checklist({ overview }: { overview: Overview }) {
                       ? "text-success"
                       : step.problem
                         ? "text-destructive"
-                        : "text-muted-foreground",
+                        : step.warning
+                          ? "text-warning"
+                          : "text-muted-foreground",
                   )}
                 />
                 <div className="grid gap-0.5">
@@ -263,7 +305,23 @@ function Checklist({ overview }: { overview: Overview }) {
                     {step.title}
                   </span>
                   <span className="text-sm text-muted-foreground">{step.body}</span>
+                  {step.command && (
+                    <code className="mt-1 w-fit rounded-md bg-muted px-2 py-1 font-mono text-xs">
+                      {step.command}
+                    </code>
+                  )}
                 </div>
+                {step.key === "backup" && (
+                  <Button
+                    variant="outline"
+                    size="sm"
+                    className="ml-auto self-center"
+                    disabled={dismiss.isPending}
+                    onClick={() => dismiss.mutate(undefined)}
+                  >
+                    {t("checklist.backupDismiss")}
+                  </Button>
+                )}
                 {step.key === "device" && !step.done && overview.vaults.total > 0 && (
                   <Button asChild size="sm" className="ml-auto self-center">
                     <Link to="/devices/new">{t("devices.add")}</Link>

@@ -20,6 +20,7 @@ import {
   TableRow,
 } from "@/components/ui/table";
 import { notReadyReason } from "@/lib/describe";
+import { formatDateTime, formatRelative } from "@/lib/format";
 import { useAction } from "@/lib/use-action";
 
 /** `{a: {b: 1}}` → `[["a.b", "1"]]`, for showing the configuration. */
@@ -51,7 +52,7 @@ export function SystemPage() {
   );
   if (system.isPending) return <Skeleton className="h-64" />;
   if (system.isError) return <ErrorAlert error={system.error} />;
-  const { couchdb } = system.data;
+  const { couchdb, backup } = system.data;
   return (
     <div className="grid gap-6">
       <PageHeader
@@ -87,6 +88,29 @@ export function SystemPage() {
                 )}
               </dd>
             </div>
+            {backup && (
+              <div>
+                <dt className="text-xs text-muted-foreground">{t("system.lastBackup")}</dt>
+                <dd className="flex flex-wrap items-center gap-2">
+                  <span>
+                    {backup.last_at == null
+                      ? t("system.neverBackedUp")
+                      : `${formatDateTime(backup.last_at)} · ${formatRelative(backup.last_at)}`}
+                  </span>
+                  {backup.due && (
+                    <Badge variant="warning">
+                      <CircleAlertIcon />
+                      {t("system.backupDue")}
+                    </Badge>
+                  )}
+                </dd>
+                <dd className="text-xs text-muted-foreground">
+                  {backup.reminder_days > 0
+                    ? t("system.backupReminder", { count: backup.reminder_days })
+                    : t("system.backupReminderOff")}
+                </dd>
+              </div>
+            )}
           </dl>
           {couchdb.version_supported === false && (
             <Alert variant="destructive" className="mt-4">

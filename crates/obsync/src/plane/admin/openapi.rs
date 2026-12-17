@@ -52,6 +52,7 @@ use super::{auth, events, ops, resources};
         ops::overview,
         ops::system,
         ops::system_check,
+        ops::dismiss_backup_reminder,
         ops::list_alerts,
         ops::ack_alert,
         ops::audit,

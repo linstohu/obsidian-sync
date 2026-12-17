@@ -34,6 +34,9 @@ path = "/data/obsync.db"
 # Generated on first start if missing (new installations only). Back it up
 # together with the data; without it stored secrets cannot be decrypted.
 master_key_file = "/data/master_key"
+# The console reminds administrators to back up when the last backup
+# (./backup.sh) is older than this; "0s" turns the reminder off.
+# backup_reminder = "30d"
 
 [log]
 level = "info"

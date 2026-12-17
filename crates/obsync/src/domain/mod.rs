@@ -2,6 +2,7 @@
 //! administrators. Must not depend on HTTP or perform I/O.
 
 pub mod admin;
+pub mod backup;
 pub mod device;
 pub mod time;
 pub mod user;

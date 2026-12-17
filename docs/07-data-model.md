@@ -36,7 +36,7 @@ meta · alerts · audit_events   （独立的表）
 ```sql
 -- 元数据
 CREATE TABLE meta (
-  key     TEXT PRIMARY KEY,   -- master_key_check、installation_id
+  key     TEXT PRIMARY KEY,   -- master_key_check、installation_id、installed_at、last_backup_at、backup_reminder_snoozed_until
   value   TEXT NOT NULL
 );
 
@@ -205,6 +205,8 @@ CREATE INDEX audit_target ON audit_events(target_kind, target_id, ts);
 | | `system.config_warning` | [08 §3.1](08-deployment-operations.md) 中“启动但告警”的每一项一条：配置类的告警与 `system.started` 同时写入；CouchDB 被暴露的告警在 obsync 就绪后探测到时写入；代理不在 `trusted_proxies` 中的告警在某个面第一次收到这样的请求时写入；`detail.message` 是告警原文（英文，与日志相同）。命令行的其他命令不写 |
 | | `system.audit_purged` | 按保留期清理了审计事件；`detail` 含删除条数 `deleted` 与截止时间 `before`（毫秒） |
 | | `system.restored` | 控制存储从备份恢复；`detail` 含备份的 `created_at` 与 `installation_id` |
+| | `system.backup_completed` | `obsync backup` 成功写出一份控制存储备份；`detail` 含备份目录名 `name` 与内容计数 `counts` |
+| | `system.backup_reminder_dismissed` | 管理员暂不提醒备份；`detail` 含下次提醒的时间 `until`（毫秒） |
 
 ## 5. 约束
 

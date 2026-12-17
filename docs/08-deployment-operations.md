@@ -386,6 +386,7 @@ admin_password_file = "/secrets/couchdb_admin_password"   # 不存在时自动�
 path              = "/data/obsync.db"
 master_key_file   = "/data/master_key"                    # 不存在时自动生成（仅新安装）
 audit_retention   = "180d"                                # 审计事件保留期，最短 1 天；每天清理一次（07 §5）
+backup_reminder   = "30d"                                 # 距上次备份超过这么久，控制台提醒备份（06 §3.1）；"0s" 关闭，否则最短 1 天
 
 [log]
 level             = "info"                        # 也接受按模块设置，如 "obsync::plane::admin=debug,info"
@@ -405,6 +406,7 @@ format            = "json"                        # 或 "pretty"
 | 管理入口 | `private` 模式下 `allowed_cidrs` 为空，或包含 `0.0.0.0/0`、`::/0`；`public` 模式下 `public_url` 缺失或不是 `https://` |
 | 监听 | 两个监听地址相同 |
 | 审计保留期 | `storage.audit_retention` 短于 1 天 |
+| 备份提醒 | `storage.backup_reminder` 不是 `0s` 且短于 1 天 |
 | 主密钥 | 文件内容不是 32 字节的 Base64 编码，或与控制存储中的校验值不匹配；文件缺失，但控制存储已经记录过主密钥 |
 | 机密文件 | 文件存在但为空 |
 | 初始管理员 | 需要创建初始管理员，但部署者设定的用户名或密码不满足策略 |
@@ -775,6 +777,7 @@ CouchDB 管理员密码（`obsync-secrets`）不需要备份：CouchDB 管理员
 - **主密钥默认不放进备份目录**：拿到备份目录和主密钥的人能解密存储账号密码。用 `--master-key-to` 导出到另一个位置（例如另一块盘或密码管理器的附件），文件权限 `0600`。主密钥不会变化，导出一次、妥善保管即可；`manifest.json` 中的 `master_key_fingerprint` 用于确认手头的主密钥属于这份备份。
 - 备份目录权限 `0700`。
 - 备份文件不会自动清理，按需删除旧备份。
+- **控制台的备份提醒**：`obsync backup`（`backup.sh` 的第一步）成功时，在控制存储中记下这次备份的时间，并写一条审计 `system.backup_completed`。时间在生成快照之前写入、快照失败时撤回，所以从这份备份恢复后，记下的仍是这份备份的时间。距离上次备份超过 `storage.backup_reminder`（默认 30 天）时，控制台概览提醒管理员（[06 §3.1](06-admin-console.md)）。
 
 **`obsync backup <输出目录>`**：脚本的第一步，也可以单独使用。它只备份控制存储，在 `<输出目录>` 下生成 `obsync-backup-<UTC 时间>/`，含 `obsync.db` 与 `manifest.json`，最后一行输出该目录的路径。它不执行迁移，控制存储的结构版本高于程序支持的版本时拒绝。在容器中执行时，输出目录要在数据卷内（如 `/data/backups`），再用 `docker compose cp` 取出，`backup.sh` 就是这样做的。
 

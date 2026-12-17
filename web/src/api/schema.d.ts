@@ -193,6 +193,23 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/backup/reminder/dismiss": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Dismisses a due backup reminder for one interval (docs/06 §3.1). */
+        post: operations["dismiss_backup_reminder"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/devices": {
         parameters: {
             query?: never;
@@ -537,6 +554,21 @@ export interface components {
             /** Format: int64 */
             ts: number;
         };
+        /** @description `backup` in the overview and system views. */
+        BackupStatus: {
+            /** @description Whether to remind administrators now. */
+            due: boolean;
+            /**
+             * Format: int64
+             * @description The last successful backup (ms), `null` if there has been none.
+             */
+            last_at?: number | null;
+            /**
+             * Format: int64
+             * @description `storage.backup_reminder` in days; 0 when the reminder is off.
+             */
+            reminder_days: number;
+        };
         /** @description The breaker as the admin plane shows it. */
         BreakerView: {
             /**
@@ -707,6 +739,8 @@ export interface components {
             message: string;
         };
         Overview: {
+            /** @description The backup reminder (docs/06 §3.1). */
+            backup: components["schemas"]["BackupStatus"];
             /** @description The sync plane's circuit breaker. */
             breaker: components["schemas"]["BreakerView"];
             devices: components["schemas"]["DeviceCounts"];
@@ -845,6 +879,7 @@ export interface components {
             username: string;
         };
         SystemView: {
+            backup?: components["schemas"]["BackupStatus"] | null;
             config: unknown;
             couchdb: components["schemas"]["CouchStatus"];
             not_ready?: components["schemas"]["NotReady"] | null;
@@ -1343,6 +1378,44 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content?: never;
+            };
+            /** @description Error */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+        };
+    };
+    dismiss_backup_reminder: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Dismissed until one interval from now */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["BackupStatus"];
+                };
+            };
+            /** @description `not_due`: the reminder is not due or is off */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
             };
             /** @description Error */
             default: {

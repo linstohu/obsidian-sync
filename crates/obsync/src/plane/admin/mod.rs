@@ -48,9 +48,9 @@ use crate::{
     plane::{Plane, net},
     reconcile,
     service::{
-        admin_auth::AdminAuth, events::EventBus, forwarding_check::ForwardingCheck,
-        readiness::Readiness, sync_activity::SyncActivity, sync_auth_budget::SyncAuthGuard,
-        sync_breaker::SyncBreaker, sync_limits::DeviceLimits,
+        admin_auth::AdminAuth, backup_reminder::BackupReminder, events::EventBus,
+        forwarding_check::ForwardingCheck, readiness::Readiness, sync_activity::SyncActivity,
+        sync_auth_budget::SyncAuthGuard, sync_breaker::SyncBreaker, sync_limits::DeviceLimits,
     },
     store::Store,
 };
@@ -84,6 +84,7 @@ pub struct AdminState {
     pub runtime: AdminRuntime,
     pub guard: Guard,
     pub events: EventBus,
+    backup_reminder: BackupReminder,
     config_summary: serde_json::Value,
     /// `sync.public_url`, written into device connection info.
     sync_url: Url,
@@ -103,12 +104,14 @@ impl AdminState {
 
     pub fn new(config: &Config, store: Store, auth: AdminAuth, runtime: AdminRuntime) -> Self {
         let forwarding = Arc::new(ForwardingCheck::new(store.clone(), "admin"));
+        let backup_reminder = BackupReminder::new(store.clone(), config.storage.backup_reminder);
         Self {
             store,
             auth,
             runtime,
             guard: Guard::new(&config.admin).with_forwarding_check(forwarding),
             events: EventBus::new(),
+            backup_reminder,
             config_summary: ops::config_summary(config),
             sync_url: config.sync.public_url.clone(),
             origins: Origins::new(config.admin.public_url.as_ref()),
@@ -195,6 +198,10 @@ pub fn router(state: Arc<AdminState>) -> Router {
         .route("/api/events", get(events::stream))
         .route("/api/system", get(ops::system))
         .route("/api/system/check", post(ops::system_check))
+        .route(
+            "/api/backup/reminder/dismiss",
+            post(ops::dismiss_backup_reminder),
+        )
         .route("/api/alerts", get(ops::list_alerts))
         .route("/api/alerts/{id}/ack", post(ops::ack_alert))
         .route("/api/audit", get(ops::audit))

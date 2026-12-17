@@ -6,6 +6,7 @@ pub mod admin_auth;
 pub mod admins;
 pub mod audit_retention;
 pub mod backup;
+pub mod backup_reminder;
 pub mod device_auth;
 pub mod devices;
 pub mod events;

@@ -41,7 +41,7 @@
 - 错误格式：`{"error": {"code": "vault_name_taken", "message": "…", "details": {}}}`；`code` 稳定，供控制台本地化；`message` 固定为英文，只用于排障与命令行。
 - 列表：游标分页（`?cursor=&limit=`），支持过滤参数。响应为 `{"items": [...], "next_cursor": "…" | null}`；按创建顺序排列（ID 为 UUIDv7），`next_cursor` 是本页最后一项的 ID；`limit` 默认 50，最大 200。管理员列表不分页。
 - 请求体字段严格校验：未知字段、未知枚举值返回 `400 invalid_body`；查询参数错误返回 `400 invalid_query`；字段内容不合规返回 `400 invalid_field`（`details.field`）。
-- 业务规则拒绝的修改返回 `409`，`code` 说明原因：`already_exists`、`last_admin`、`cannot_delete_self`、`user_has_vaults`、`vault_state`（仓库当前状态不允许该操作）。
+- 业务规则拒绝的修改返回 `409`，`code` 说明原因：`already_exists`、`last_admin`、`cannot_delete_self`、`user_has_vaults`、`vault_state`（仓库当前状态不允许该操作）、`not_due`（备份提醒未到期或已关闭，不能暂不提醒）。
 - 需要重新验证的操作：添加与删除管理员、删除用户、重置仓库、删除仓库。
 - 写操作返回完整的最新对象；涉及调和的写操作返回 `202` 与过程状态。
 - 需要重新验证的操作在验证过期时返回 `403 {"error":{"code":"reauth_required"}}`，前端弹出密码框后重试。
@@ -76,10 +76,12 @@
 
 | 方法 | 路径 | 说明 |
 |---|---|---|
-| GET | `/api/overview` | 健康状态、熔断状态、未确认告警数、仓库与设备统计、在线设备 |
+| GET | `/api/overview` | 健康状态、熔断状态、未确认告警数、仓库与设备统计、在线设备、备份提醒 |
+| POST | `/api/backup/reminder/dismiss` | 暂不提醒备份：一个提醒间隔之内不再提醒；返回新的 `backup`。提醒未到期或已关闭时返回 `409 not_due` |
 | GET | `/api/events` | SSE，见 §5 |
 
-- 概览：`{health: {control_store, couchdb, not_ready}, breaker, unacknowledged_alerts, vaults: {total, provisioning, ready, disabled, resetting, deleting, failing}, devices: {total, active, disabled, online, never_seen}, online_devices}`；`breaker` 为 `{state, until, level}`：`state` 为 `closed`、`open` 或 `half_open`，`until` 是打开状态结束的时间（毫秒），`level` 是连续打开的次数；`online_devices` 最多 20 台。`not_ready` 在 obsync 就绪之前为 `{code, message, hint}`，就绪后为 `null`：`code` 是稳定的原因代码（列表见 [02 §4.5](02-architecture.md)），供控制台本地化；`message` 与 `hint` 是英文原文，与日志相同。
+- 备份：`backup` 为 `{last_at, due, reminder_days}`。`last_at` 是上次成功备份的时间（毫秒，从未备份为 `null`）；`due` 表示应当提醒；`reminder_days` 是提醒间隔（天），`0` 表示提醒已关闭。规则见 [06 §3.1](06-admin-console.md)。概览与系统信息都包含它；系统信息在控制存储不可读时省略它。
+- 概览：`{health: {control_store, couchdb, not_ready}, backup, breaker, unacknowledged_alerts, vaults: {total, provisioning, ready, disabled, resetting, deleting, failing}, devices: {total, active, disabled, online, never_seen}, online_devices}`；`breaker` 为 `{state, until, level}`：`state` 为 `closed`、`open` 或 `half_open`，`until` 是打开状态结束的时间（毫秒），`level` 是连续打开的次数；`online_devices` 最多 20 台。`not_ready` 在 obsync 就绪之前为 `{code, message, hint}`，就绪后为 `null`：`code` 是稳定的原因代码（列表见 [02 §4.5](02-architecture.md)），供控制台本地化；`message` 与 `hint` 是英文原文，与日志相同。
 
 ### 4.3 用户
 
@@ -164,7 +166,7 @@
 | GET | `/api/system` | 版本、配置摘要（不含机密）、CouchDB 版本与检查结果 |
 | POST | `/api/system/check` | 立即执行一次完整检查与调和 |
 
-- 系统：`{version, config, couchdb: {reachable, version, version_supported, minimum_version, node_config}, not_ready}`，`not_ready` 同概览。`config` 是配置摘要，不含任何机密文件路径；CouchDB 地址去掉用户信息。`node_config` 逐项列出调和器维护的节点配置及其当前值。
+- 系统：`{version, config, couchdb: {reachable, version, version_supported, minimum_version, node_config}, not_ready, backup}`，`not_ready` 同概览。`config` 是配置摘要，不含任何机密文件路径；CouchDB 地址去掉用户信息。`node_config` 逐项列出调和器维护的节点配置及其当前值。
 - `POST /api/system/check` 请调和器立即执行一次完整调和（节点配置与所有仓库，忽略退避），并返回当前的系统信息；调和在后台进行，结果通过事件流与告警体现。
 
 ## 5. 事件流

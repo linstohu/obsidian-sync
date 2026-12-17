@@ -556,6 +556,47 @@
         }
       }
     },
+    "/api/backup/reminder/dismiss": {
+      "post": {
+        "tags": [
+          "system"
+        ],
+        "summary": "Dismisses a due backup reminder for one interval (docs/06 §3.1).",
+        "operationId": "dismiss_backup_reminder",
+        "responses": {
+          "200": {
+            "description": "Dismissed until one interval from now",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/BackupStatus"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "`not_due`: the reminder is not due or is off",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/devices": {
       "get": {
         "tags": [
@@ -1861,6 +1902,34 @@
           }
         }
       },
+      "BackupStatus": {
+        "type": "object",
+        "description": "`backup` in the overview and system views.",
+        "required": [
+          "due",
+          "reminder_days"
+        ],
+        "properties": {
+          "due": {
+            "type": "boolean",
+            "description": "Whether to remind administrators now."
+          },
+          "last_at": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64",
+            "description": "The last successful backup (ms), `null` if there has been none."
+          },
+          "reminder_days": {
+            "type": "integer",
+            "format": "int64",
+            "description": "`storage.backup_reminder` in days; 0 when the reminder is off.",
+            "minimum": 0
+          }
+        }
+      },
       "BreakerView": {
         "type": "object",
         "description": "The breaker as the admin plane shows it.",
@@ -2432,6 +2501,7 @@
         "type": "object",
         "required": [
           "health",
+          "backup",
           "breaker",
           "unacknowledged_alerts",
           "vaults",
@@ -2439,6 +2509,10 @@
           "online_devices"
         ],
         "properties": {
+          "backup": {
+            "$ref": "#/components/schemas/BackupStatus",
+            "description": "The backup reminder (docs/06 §3.1)."
+          },
           "breaker": {
             "$ref": "#/components/schemas/BreakerView",
             "description": "The sync plane's circuit breaker."
@@ -2953,6 +3027,17 @@
           "couchdb"
         ],
         "properties": {
+          "backup": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/BackupStatus",
+                "description": "The backup reminder; absent when the control store cannot be read."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
           "config": {},
           "couchdb": {
             "$ref": "#/components/schemas/CouchStatus"

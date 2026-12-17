@@ -129,6 +129,49 @@ pub async fn create(
     }
 
     let now = now_ms();
+    // Recorded before the snapshot so that the copy carries it too, and a
+    // store restored from this backup knows when it was taken; undone when
+    // the backup fails.
+    let previous = store.last_backup_at().await?;
+    store.set_last_backup_at(Some(now)).await?;
+    match write(store, master_key, output, now).await {
+        Ok(backup) => {
+            record_backup(store, &backup).await;
+            Ok(backup)
+        }
+        Err(error) => {
+            if let Err(undo) = store.set_last_backup_at(previous).await {
+                tracing::warn!(error = %undo, "failed to undo the last backup time");
+            }
+            Err(error)
+        }
+    }
+}
+
+/// Writes `system.backup_completed`. The backup is complete either way.
+async fn record_backup(store: &Store, backup: &Backup) {
+    let name = backup
+        .dir
+        .file_name()
+        .map(|name| name.to_string_lossy().into_owned())
+        .unwrap_or_default();
+    let record = Actor::Cli
+        .audit("system.backup_completed")
+        .detail(serde_json::json!({
+            "name": name,
+            "counts": backup.manifest.counts,
+        }));
+    if let Err(error) = store.append_audit(&record).await {
+        tracing::warn!(error = %error, "failed to record the backup in the audit log");
+    }
+}
+
+async fn write(
+    store: &Store,
+    master_key: Option<&MasterKey>,
+    output: &Path,
+    now: i64,
+) -> Result<Backup, BackupError> {
     let dir = output.join(format!("obsync-backup-{}", compact(now)));
     private_dir_all(output)?;
     private_dir(&dir)?;
@@ -556,6 +599,44 @@ mod tests {
             assert_eq!(mode(&backup.dir.join(MANIFEST_FILE)), 0o600);
             assert_eq!(mode(&backup.dir.join(DATABASE_FILE)), 0o600);
         }
+    }
+
+    #[tokio::test]
+    async fn a_backup_records_its_time_in_the_store_and_in_the_copy() {
+        let (inst, store, key) = installation().await;
+        assert_eq!(store.last_backup_at().await.unwrap(), None);
+        let backup = create(&store, Some(&key), &inst.root.join("out"))
+            .await
+            .unwrap();
+
+        let recorded = store.last_backup_at().await.unwrap().expect("recorded");
+        assert_eq!(rfc3339(recorded), backup.manifest.created_at);
+        let copy = Store::open_existing(&backup.dir.join(DATABASE_FILE))
+            .await
+            .unwrap();
+        assert_eq!(copy.last_backup_at().await.unwrap(), Some(recorded));
+        copy.close().await;
+
+        let rows = store
+            .audit_page(&store::AuditFilter::default(), None, 50)
+            .await
+            .unwrap();
+        let row = rows
+            .iter()
+            .find(|row| row.action == "system.backup_completed")
+            .expect("audited");
+        assert_eq!(row.actor_kind, "cli");
+    }
+
+    #[tokio::test]
+    async fn a_failed_backup_keeps_the_previous_time() {
+        let (inst, store, key) = installation().await;
+        store.set_last_backup_at(Some(1_000)).await.unwrap();
+        // The output path is a file, so no backup directory can be made.
+        let blocked = inst.root.join("blocked");
+        std::fs::write(&blocked, b"").unwrap();
+        create(&store, Some(&key), &blocked).await.unwrap_err();
+        assert_eq!(store.last_backup_at().await.unwrap(), Some(1_000));
     }
 
     #[tokio::test]

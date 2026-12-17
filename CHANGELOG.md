@@ -66,6 +66,10 @@ The first stable release.
 - Obsync listens before CouchDB is ready and says why it is not; it warns when
   CouchDB answers on the public address or when an untrusted proxy forwards
   requests.
+- A backup reminder: when the last `backup.sh` run is older than
+  `storage.backup_reminder` (30 days by default), the overview asks for a
+  backup; administrators can dismiss it for one interval. The console never
+  offers backups for download.
 - Prometheus metrics at `/metrics`, structured request logs, and an audit log
   with a retention period.
 - Multi-arch images (linux/amd64, linux/arm64) on GitHub Container Registry,

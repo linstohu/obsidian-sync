@@ -1135,6 +1135,46 @@ async fn overview_system_alerts_and_audit() {
 }
 
 #[tokio::test]
+async fn backup_reminder_appears_when_overdue_and_can_be_dismissed() {
+    let server = start().await;
+    let addr = server.admin;
+    let cookie = login_ops(addr).await;
+    let call = |method: &'static str, path: &'static str| {
+        let cookie = cookie.clone();
+        async move { admin_call(addr, method, path, Some(&cookie), None).await }
+    };
+
+    // A new installation is not due, so there is nothing to dismiss.
+    let overview = call("GET", "/api/overview").await;
+    assert!(
+        overview.contains(r#""backup":{"last_at":null,"due":false,"reminder_days":30}"#),
+        "{overview}"
+    );
+    let refused = call("POST", "/api/backup/reminder/dismiss").await;
+    assert_eq!(status(&refused), 409, "{refused}");
+    assert!(refused.contains(r#""code":"not_due""#), "{refused}");
+
+    // The last backup was 31 days ago.
+    let store = Store::open(&server.db).await.unwrap().0;
+    let long_ago = obsync::domain::time::now_ms() - 31 * 86_400_000;
+    store.set_last_backup_at(Some(long_ago)).await.unwrap();
+    let overview = call("GET", "/api/overview").await;
+    assert!(overview.contains(r#""due":true"#), "{overview}");
+    let system = call("GET", "/api/system").await;
+    assert!(system.contains(r#""due":true"#), "{system}");
+    assert!(system.contains(r#""backup_reminder_days":30"#), "{system}");
+
+    let dismissed = call("POST", "/api/backup/reminder/dismiss").await;
+    assert_eq!(status(&dismissed), 200, "{dismissed}");
+    assert!(dismissed.contains(r#""due":false"#), "{dismissed}");
+    let overview = call("GET", "/api/overview").await;
+    assert!(overview.contains(r#""due":false"#), "{overview}");
+    let audit = call("GET", "/api/audit?action=system.backup_reminder_dismissed").await;
+    assert!(audit.contains(r#""actor_kind":"admin""#), "{audit}");
+    server.shutdown().await;
+}
+
+#[tokio::test]
 async fn shutdown_closes_open_event_streams() {
     let server = start().await;
     let addr = server.admin;

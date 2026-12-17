@@ -249,6 +249,10 @@ pub struct StorageConfig {
     pub master_key_file: PathBuf,
     #[serde(with = "humantime_serde")]
     pub audit_retention: Duration,
+    /// How long after the last backup the console reminds administrators
+    /// to back up (docs/06 §3.1); zero turns the reminder off.
+    #[serde(with = "humantime_serde")]
+    pub backup_reminder: Duration,
 }
 
 impl Default for StorageConfig {
@@ -257,6 +261,7 @@ impl Default for StorageConfig {
             path: PathBuf::from("/data/obsync.db"),
             master_key_file: PathBuf::from("/data/master_key"),
             audit_retention: Duration::from_secs(180 * 24 * 60 * 60),
+            backup_reminder: Duration::from_secs(30 * 24 * 60 * 60),
         }
     }
 }
