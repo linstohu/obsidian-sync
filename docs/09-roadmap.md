@@ -11,7 +11,7 @@
 | M2 | 管理面（API） | 已实现，待部署验证 |
 | M3 | 控制台 | 已实现，待部署验证 |
 | M4 | 防护与运维 | 已实现，待部署验证 |
-| M5 | 交付：`init` / `doctor` / `backup`、指标、镜像、部署文档 | 已实现，待第一次发布与真实 LiveSync 端到端测试 |
+| M5 | 交付：`init` / `doctor` / `backup`、指标、镜像、部署文档 | 已实现，待第一次发布与在真实设备上验收 |
 
 ## 1. 里程碑
 
@@ -61,7 +61,7 @@
 - 多架构镜像、SBOM 与签名、参考 `compose.yaml`（发布流程与 CI 已实现，见 [08 §2.5](08-deployment-operations.md)；待第一次发布验证）
 - 端到端测试：
   - Playwright 覆盖控制台关键流程、PouchDB 覆盖复制路径（已实现，在 CI 中运行，见 [08 §2.5](08-deployment-operations.md)）
-  - 真实 LiveSync 流量（未开始）。可用 LiveSync 官方的命令行版本 `ghcr.io/vrtmrz/livesync-cli`：它与插件共用同一套同步核心，可以在 CI 中完成写入、`rebuild`、`fetch`、双向同步与端到端加密
+  - 真实 LiveSync 流量：不做自动化测试（2026-12-17 决定）。由部署者在真实设备上手动验收：桌面端与移动端的首次拉取、双向实时同步与端到端加密；需要确认的具体事项见 §2。M1 已用这种方式验收
 - 部署文档（已完成：安装、`init`、`doctor`、升级、备份与恢复、发布、可观测性，见 [08](08-deployment-operations.md)）
 - 来自部署验证（2026-12-16，只重建 obsync 后容器 DNS 解析不了 `couchdb`，两个入口同时不可用，见 [08 §6.1](08-deployment-operations.md)）：
   - 等待 CouchDB 时区分名称解析失败、连接被拒、超时、拒绝凭据与版本过低，并给出对应的排查提示（已实现，见 [02 §4.5](02-architecture.md)、[08 §3.1](08-deployment-operations.md)）
@@ -87,7 +87,7 @@
 
 | 风险 | 应对 |
 |---|---|
-| LiveSync 升级引入新的端点 | 白名单拒绝会在指标与审计中体现；发布说明写明经过测试的 LiveSync 版本；真实 LiveSync 端到端测试完成后，用它覆盖新版本 |
+| LiveSync 升级引入新的端点 | 白名单拒绝会在指标与审计中体现；发布说明写明经过测试的 LiveSync 版本；LiveSync 发布新版本后，在真实设备上手动验收一次 |
 | CouchDB 行为变化 | 固定测试的 CouchDB 版本；`doctor` 检查版本 |
 | 发布流程尚未真正运行过 | 工作流已用 actionlint 检查，构建、多架构清单、SBOM 与发布附件已在本地模拟；arm64 原生构建、cosign 签名与 GHCR 推送要在第一次发布时确认（[08 §2.5](08-deployment-operations.md)） |
 | 部署者忽略网络约定（例如映射了 5984） | `doctor` 检查；obsync 就绪后从公开地址探测一次，CouchDB 应答时写 warn 日志与审计（[08 §3.1](08-deployment-operations.md)） |
