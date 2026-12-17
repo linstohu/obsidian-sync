@@ -51,6 +51,29 @@ pub fn client_ip(peer: IpAddr, headers: &HeaderMap, trusted_proxies: &[IpNet]) -
     leftmost.unwrap_or(peer)
 }
 
+/// Whether a request looks forwarded by a reverse proxy that is not
+/// trusted: it carries `X-Forwarded-For`, comes from a private address and
+/// that address is not in `trusted_proxies` (docs/08 §3.2). Public peers are
+/// not reported: anyone on the internet can send the header.
+pub fn untrusted_forwarder(peer: IpAddr, headers: &HeaderMap, trusted_proxies: &[IpNet]) -> bool {
+    let peer = peer.to_canonical();
+    headers.contains_key(&X_FORWARDED_FOR) && is_private(peer) && !is_trusted(peer, trusted_proxies)
+}
+
+/// Private, shared (CGNAT, used by VPNs), loopback and link-local addresses.
+fn is_private(ip: IpAddr) -> bool {
+    match ip {
+        IpAddr::V4(v4) => {
+            let [a, b, ..] = v4.octets();
+            v4.is_private()
+                || v4.is_loopback()
+                || v4.is_link_local()
+                || (a == 100 && (b & 0xc0) == 64)
+        }
+        IpAddr::V6(v6) => v6.is_loopback() || v6.is_unique_local() || v6.is_unicast_link_local(),
+    }
+}
+
 /// Whether `ip` falls inside any of `nets`.
 pub fn is_trusted(ip: IpAddr, nets: &[IpNet]) -> bool {
     nets.iter().any(|net| net.contains(&ip))
@@ -64,6 +87,44 @@ mod tests {
 
     fn nets(list: &[&str]) -> Vec<IpNet> {
         list.iter().map(|net| net.parse().unwrap()).collect()
+    }
+
+    #[test]
+    fn untrusted_forwarders_are_private_peers_outside_trusted_proxies() {
+        let ip = |s: &str| s.parse::<IpAddr>().unwrap();
+        let forwarded = xff(&["198.51.100.7"]);
+        let trusted = nets(&["10.0.0.1/32"]);
+        for peer in [
+            "10.0.0.5",
+            "172.20.0.3",
+            "192.168.1.2",
+            "127.0.0.1",
+            "100.100.1.1",
+            "fd00::5",
+            "::ffff:10.0.0.5",
+        ] {
+            assert!(
+                untrusted_forwarder(ip(peer), &forwarded, &trusted),
+                "{peer}"
+            );
+        }
+        // Trusted, public, or nothing forwarded.
+        assert!(!untrusted_forwarder(ip("10.0.0.1"), &forwarded, &trusted));
+        assert!(!untrusted_forwarder(
+            ip("203.0.113.9"),
+            &forwarded,
+            &trusted
+        ));
+        assert!(!untrusted_forwarder(
+            ip("100.128.0.1"),
+            &forwarded,
+            &trusted
+        ));
+        assert!(!untrusted_forwarder(
+            ip("10.0.0.5"),
+            &HeaderMap::new(),
+            &trusted
+        ));
     }
 
     fn xff(values: &[&str]) -> HeaderMap {

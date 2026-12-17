@@ -21,8 +21,9 @@ use crate::{
     plane, reconcile,
     service::{
         Actor, admin_auth::AdminAuth, audit_retention::AuditRetention,
-        device_auth::DeviceAuthenticator, readiness::Readiness, sync_activity::SyncActivity,
-        sync_auth_budget::SyncAuthGuard, sync_breaker::SyncBreaker, sync_limits::DeviceLimits,
+        device_auth::DeviceAuthenticator, forwarding_check::ForwardingCheck, readiness::Readiness,
+        sync_activity::SyncActivity, sync_auth_budget::SyncAuthGuard, sync_breaker::SyncBreaker,
+        sync_limits::DeviceLimits,
     },
     store::{MasterKeyCheck, MigrationReport, Store},
 };
@@ -323,6 +324,7 @@ async fn serve(args: ConfigArgs) -> anyhow::Result<()> {
         breaker: Arc::clone(&breaker),
         reconcile: Some(reconcile_handle.clone()),
         trusted_proxies: config.sync.trusted_proxies.clone(),
+        forwarding: Arc::new(ForwardingCheck::new(store.clone(), "sync")),
         max_request_body: config.sync.max_request_body.as_u64(),
         server_uuid: plane::sync::server_uuid(&installation_id),
         metrics: Some(Arc::clone(&metrics)),
@@ -373,6 +375,8 @@ async fn serve(args: ConfigArgs) -> anyhow::Result<()> {
         readiness,
         runner,
         stop.subscribe(),
+        store.clone(),
+        config.sync.public_url.clone(),
     ));
 
     let served = bound

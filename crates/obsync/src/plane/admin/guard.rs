@@ -7,7 +7,7 @@
 //! - `public`: every request must come from a trusted proxy and carry
 //!   `X-Forwarded-Proto: https`; otherwise it is answered with `421`.
 
-use std::net::IpAddr;
+use std::{net::IpAddr, sync::Arc};
 
 use axum::http::{HeaderMap, HeaderName};
 use ipnet::IpNet;
@@ -15,6 +15,7 @@ use ipnet::IpNet;
 use crate::{
     config::{AdminAccess, AdminConfig},
     plane::net,
+    service::forwarding_check::ForwardingCheck,
 };
 
 const X_FORWARDED_PROTO: HeaderName = HeaderName::from_static("x-forwarded-proto");
@@ -43,6 +44,7 @@ pub struct Guard {
     access: AdminAccess,
     allowed: Vec<IpNet>,
     trusted: Vec<IpNet>,
+    forwarding: Option<Arc<ForwardingCheck>>,
 }
 
 impl Guard {
@@ -51,7 +53,15 @@ impl Guard {
             access: config.access,
             allowed: config.allowed_cidrs.clone(),
             trusted: config.trusted_proxies.clone(),
+            forwarding: None,
         }
+    }
+
+    /// Warns once when an untrusted proxy forwards requests (docs/08 §3.2).
+    #[must_use]
+    pub fn with_forwarding_check(mut self, check: Arc<ForwardingCheck>) -> Self {
+        self.forwarding = Some(check);
+        self
     }
 
     /// Checked on accept, before any byte is read: in private mode a peer
@@ -69,6 +79,11 @@ impl Guard {
     /// Checked for every request.
     pub fn admit(&self, peer: IpAddr, headers: &HeaderMap) -> Admission {
         let peer = peer.to_canonical();
+        if let Some(check) = &self.forwarding
+            && net::untrusted_forwarder(peer, headers, &self.trusted)
+        {
+            check.untrusted_forwarder(peer);
+        }
         let via_trusted_proxy = net::is_trusted(peer, &self.trusted);
         let https = via_trusted_proxy && forwarded_https(headers);
         let ip = net::client_ip(peer, headers, &self.trusted);
@@ -108,6 +123,7 @@ mod tests {
             access,
             allowed: nets(allowed),
             trusted: nets(trusted),
+            forwarding: None,
         }
     }
 

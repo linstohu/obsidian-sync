@@ -334,6 +334,7 @@ obsync serve
   6. 绑定两个监听（日志 `obsync started`，审计 `system.started`）
   7. 后台：连接 CouchDB，直到它接受管理员凭据且版本不低于 3.3；不设上限，不退出
   8. 后台：调和器执行第一次完整调和；完成后 obsync 就绪（日志 `obsync ready`）
+  9. 后台：探测一次 CouchDB 是否从公开地址暴露，暴露时告警（[08 §3.1](08-deployment-operations.md)）
 ```
 
 **就绪之前（第 6–8 步之间）各部分的行为**：

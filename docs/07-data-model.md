@@ -202,7 +202,7 @@ CREATE INDEX audit_target ON audit_events(target_kind, target_id, ts);
 | 设备 | `device.created`、`device.updated`、`device.token_rotated`、`device.deleted`、`device.first_seen` | |
 | 同步 | `sync.forbidden` | 按设备 + 路由类别每 30 秒聚合 |
 | 系统 | `system.started` | `serve` 每次成功启动、两个监听都已绑定后写一条；`detail` 含 `version`、`access`、`installation_id`。本地前提不满足而退出时不写，所以反复重启不会刷满审计。CouchDB 不可用不影响写入（[02 §4.5](02-architecture.md)） |
-| | `system.config_warning` | 与 `system.started` 同时写入，[08 §3.1](08-deployment-operations.md) 中“启动但告警”的每一项一条；`detail.message` 是告警原文（英文，与日志相同）。命令行的其他命令不写 |
+| | `system.config_warning` | [08 §3.1](08-deployment-operations.md) 中“启动但告警”的每一项一条：配置类的告警与 `system.started` 同时写入；CouchDB 被暴露的告警在 obsync 就绪后探测到时写入；代理不在 `trusted_proxies` 中的告警在某个面第一次收到这样的请求时写入；`detail.message` 是告警原文（英文，与日志相同）。命令行的其他命令不写 |
 | | `system.audit_purged` | 按保留期清理了审计事件；`detail` 含删除条数 `deleted` 与截止时间 `before`（毫秒） |
 | | `system.restored` | 控制存储从备份恢复；`detail` 含备份的 `created_at` 与 `installation_id` |
 

@@ -220,6 +220,7 @@ Content-Type: application/json
 |---|---|
 | 边缘层未启用 TLS 时，Basic 凭据以明文传输 | `doctor` 与控制台在 `sync.public_url` 不是 HTTPS 时给出醒目警告 |
 | 服务端被攻破时笔记内容泄露 | 控制台在添加设备时提示启用 LiveSync 端到端加密 |
-| 未配置 `trusted_proxies` 时所有请求的 IP 都是代理 IP，基于 IP 的预算失效或误伤 | 启动时检测到请求来自私网地址且带 `X-Forwarded-For` 但未配置可信代理时告警 |
+| 未配置 `trusted_proxies`（或填错）时所有请求的 IP 都是代理 IP，`allowed_cidrs` 与基于 IP 的预算失效或误伤 | 同步面或管理面第一次收到来自私网地址、带 `X-Forwarded-For`、但来源不在该面 `trusted_proxies` 中的请求时，写 warn 日志与审计（[08 §3.2](08-deployment-operations.md)） |
 | 重启后失败预算清零 | 可接受；审计日志保留完整记录 |
+| 发布的镜像或其构建过程被篡改（供应链） | 镜像由 GitHub Actions 从标签构建，附带 SBOM 与构建来源证明，并用 cosign 无密钥签名；CI 中的第三方 action 按 commit 固定。部署前可按 [08 §2.5](08-deployment-operations.md) 验证签名；发布的 `compose.yaml` 按摘要引用镜像 |
 | 主密钥默认与控制存储放在同一个数据卷，拿到数据卷即可解密存储账号密码 | 影响有限（存储账号只能访问单个仓库，且 CouchDB 不对外开放）；需要更强隔离时把 `storage.master_key_file` 指向单独挂载的机密 |

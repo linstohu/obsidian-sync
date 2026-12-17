@@ -29,6 +29,7 @@ use obsync::{
         admin_auth::AdminAuth,
         admins,
         device_auth::DeviceAuthenticator,
+        forwarding_check::ForwardingCheck,
         readiness::{NotReady, Readiness},
         sync_activity::SyncActivity,
         sync_auth_budget::SyncAuthGuard,
@@ -144,6 +145,7 @@ async fn start_full(admin: &str, readiness: Readiness) -> Running {
         breaker: Arc::clone(&breaker),
         reconcile: None,
         trusted_proxies: Vec::new(),
+        forwarding: Arc::new(ForwardingCheck::new(store.clone(), "sync")),
         max_request_body: config.sync.max_request_body.as_u64(),
         server_uuid: "0".repeat(32),
         metrics: Some(Arc::clone(&metrics)),
@@ -700,6 +702,43 @@ async fn before_ready_the_sync_plane_forwards_nothing_and_readyz_says_why() {
     let system = call("GET", "/api/system".into(), None).await;
     assert!(!system.contains("couchdb_name_resolution"), "{system}");
     assert!(system.contains(r#""not_ready":null"#), "{system}");
+    server.shutdown().await;
+}
+
+#[tokio::test]
+async fn untrusted_forwarding_is_warned_once_per_plane() {
+    // Neither plane trusts 127.0.0.1 as a proxy here.
+    let server = start().await;
+    let forwarded = |path: &str| {
+        format!(
+            "GET {path} HTTP/1.1\r\nHost: x\r\nX-Forwarded-For: 198.51.100.7\r\nConnection: close\r\n\r\n"
+        )
+    };
+    for _ in 0..3 {
+        request(server.sync, &forwarded("/")).await;
+        request(server.admin, &forwarded("/healthz")).await;
+    }
+    request(server.sync, &get("/")).await;
+    tokio::time::sleep(std::time::Duration::from_millis(200)).await;
+
+    let pool = sqlx::SqlitePool::connect(&format!("sqlite://{}", server.db.display()))
+        .await
+        .unwrap();
+    let rows: Vec<(String,)> = sqlx::query_as(
+        "SELECT detail FROM audit_events WHERE action = 'system.config_warning' ORDER BY detail",
+    )
+    .fetch_all(&pool)
+    .await
+    .unwrap();
+    pool.close().await;
+    assert_eq!(rows.len(), 2, "{rows:?}");
+    assert!(rows[0].0.contains(r#""plane":"admin""#), "{rows:?}");
+    assert!(
+        rows[0].0.contains("not in admin.trusted_proxies"),
+        "{rows:?}"
+    );
+    assert!(rows[1].0.contains(r#""plane":"sync""#), "{rows:?}");
+    assert!(rows[1].0.contains(r#""peer":"127.0.0.1""#), "{rows:?}");
     server.shutdown().await;
 }
 

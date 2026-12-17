@@ -48,8 +48,9 @@ use crate::{
     plane::{Plane, net},
     reconcile,
     service::{
-        admin_auth::AdminAuth, events::EventBus, readiness::Readiness, sync_activity::SyncActivity,
-        sync_auth_budget::SyncAuthGuard, sync_breaker::SyncBreaker, sync_limits::DeviceLimits,
+        admin_auth::AdminAuth, events::EventBus, forwarding_check::ForwardingCheck,
+        readiness::Readiness, sync_activity::SyncActivity, sync_auth_budget::SyncAuthGuard,
+        sync_breaker::SyncBreaker, sync_limits::DeviceLimits,
     },
     store::Store,
 };
@@ -101,11 +102,12 @@ impl AdminState {
     }
 
     pub fn new(config: &Config, store: Store, auth: AdminAuth, runtime: AdminRuntime) -> Self {
+        let forwarding = Arc::new(ForwardingCheck::new(store.clone(), "admin"));
         Self {
             store,
             auth,
             runtime,
-            guard: Guard::new(&config.admin),
+            guard: Guard::new(&config.admin).with_forwarding_check(forwarding),
             events: EventBus::new(),
             config_summary: ops::config_summary(config),
             sync_url: config.sync.public_url.clone(),

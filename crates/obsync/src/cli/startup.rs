@@ -7,11 +7,15 @@ use std::time::Duration;
 use tokio::sync::watch;
 use url::Url;
 
-use super::doctor::diagnose_couchdb;
+use super::doctor::{EXPOSURE_TIMEOUT, diagnose_couchdb, exposure_target};
 use crate::{
-    couch::{CouchAdmin, CouchError, Unreachable},
+    couch::{self, CouchAdmin, CouchError, Unreachable},
     reconcile,
-    service::readiness::{NotReady, Readiness},
+    service::{
+        Actor,
+        readiness::{NotReady, Readiness},
+    },
+    store::Store,
 };
 
 /// Per attempt while waiting.
@@ -154,6 +158,8 @@ pub(super) async fn run(
     readiness: std::sync::Arc<Readiness>,
     mut runner: reconcile::Runner,
     mut shutdown: watch::Receiver<bool>,
+    store: Store,
+    public_url: Url,
 ) {
     tracing::info!(url = %url, "waiting for CouchDB");
     let Some(version) = wait_for_couchdb(&couch, &url, &readiness, &mut shutdown).await else {
@@ -168,7 +174,39 @@ pub(super) async fn run(
     runner.full_pass().await;
     readiness.set_ready();
     tracing::info!("obsync ready");
+    // In the background: the probe may take its whole timeout.
+    tokio::spawn(warn_if_exposed(store, public_url));
     runner.run(shutdown).await;
+}
+
+/// Probes once whether CouchDB answers at port 5984 of the public host, as
+/// `doctor` does, and warns when it does (docs/08 §3.1). Not finding it
+/// proves nothing: the probe only sees what obsync's network sees.
+async fn warn_if_exposed(store: Store, public_url: Url) {
+    let Some(target) = exposure_target(&public_url) else {
+        return;
+    };
+    let Some(message) = exposure_warning(&target).await else {
+        return;
+    };
+    tracing::warn!("{message}");
+    let record = Actor::System
+        .audit("system.config_warning")
+        .detail(serde_json::json!({ "message": message }));
+    if let Err(error) = store.append_audit(&record).await {
+        tracing::error!(%error, action = record.action, "failed to record audit event");
+    }
+}
+
+/// The warning when CouchDB answers at `target`.
+async fn exposure_warning(target: &Url) -> Option<String> {
+    match couch::answers_as_couchdb(target, EXPOSURE_TIMEOUT).await {
+        Ok(true) => Some(format!(
+            "CouchDB answers at {target}: it must never be published; remove its port \
+             mapping and restart (docs/08 §1)"
+        )),
+        Ok(false) | Err(_) => None,
+    }
 }
 
 #[cfg(test)]
@@ -177,6 +215,42 @@ mod tests {
 
     fn url() -> Url {
         Url::parse("http://couchdb:5984").unwrap()
+    }
+
+    /// Answers one HTTP request with `body` and returns its address.
+    async fn serve_once(body: &'static str) -> Url {
+        use tokio::io::{AsyncReadExt, AsyncWriteExt};
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let url = Url::parse(&format!("http://{}/", listener.local_addr().unwrap())).unwrap();
+        tokio::spawn(async move {
+            let (mut socket, _) = listener.accept().await.unwrap();
+            let mut request = [0; 1024];
+            let _ = socket.read(&mut request).await;
+            let response = format!(
+                "HTTP/1.1 200 OK\r\ncontent-type: application/json\r\ncontent-length: {}\r\n\
+                 connection: close\r\n\r\n{body}",
+                body.len()
+            );
+            let _ = socket.write_all(response.as_bytes()).await;
+        });
+        url
+    }
+
+    #[tokio::test]
+    async fn exposure_warns_only_when_couchdb_answers() {
+        let couchdb = serve_once(r#"{"couchdb":"Welcome","version":"3.5.3"}"#).await;
+        let warning = exposure_warning(&couchdb).await.expect("CouchDB answered");
+        assert!(
+            warning.starts_with("CouchDB answers at http://127.0.0.1:"),
+            "{warning}"
+        );
+        let other = serve_once(r#"{"hello":"world"}"#).await;
+        assert_eq!(exposure_warning(&other).await, None);
+        let nothing = {
+            let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+            Url::parse(&format!("http://{}/", listener.local_addr().unwrap())).unwrap()
+        };
+        assert_eq!(exposure_warning(&nothing).await, None);
     }
 
     #[test]

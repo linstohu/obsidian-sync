@@ -28,7 +28,7 @@ use crate::{
 /// Per request to CouchDB with the admin credentials.
 const COUCHDB_TIMEOUT: Duration = Duration::from_secs(5);
 /// For the anonymous probe of the public host's CouchDB port.
-const EXPOSURE_TIMEOUT: Duration = Duration::from_secs(3);
+pub(super) const EXPOSURE_TIMEOUT: Duration = Duration::from_secs(3);
 /// For connecting to obsync's own listeners.
 const LISTENER_TIMEOUT: Duration = Duration::from_secs(1);
 /// The port CouchDB listens on by default.
@@ -551,7 +551,7 @@ async fn check_exposure(report: &mut Report, config: &Config) {
 }
 
 /// `http://<public host>:5984/`.
-fn exposure_target(public_url: &Url) -> Option<Url> {
+pub(super) fn exposure_target(public_url: &Url) -> Option<Url> {
     let host = public_url.host_str()?;
     let mut target = Url::parse("http://localhost/").ok()?;
     target.set_host(Some(host)).ok()?;

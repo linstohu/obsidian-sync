@@ -46,6 +46,7 @@ use crate::{
     reconcile,
     service::{
         device_auth::{AuthFailure, AuthenticatedDevice, DeviceAuthenticator},
+        forwarding_check::ForwardingCheck,
         readiness::Readiness,
         sync_activity::SyncActivity,
         sync_auth_budget::SyncAuthGuard,
@@ -77,6 +78,8 @@ pub struct SyncState {
     pub breaker: Arc<SyncBreaker>,
     pub reconcile: Option<reconcile::Handle>,
     pub trusted_proxies: Vec<IpNet>,
+    /// Warns once when an untrusted proxy forwards requests (docs/08 §3.2).
+    pub forwarding: Arc<ForwardingCheck>,
     pub max_request_body: u64,
     /// Request, duration and byte metrics; `None` in tests that do not
     /// look at them.
@@ -124,6 +127,11 @@ async fn handle(
     ConnectInfo(peer): ConnectInfo<SocketAddr>,
     request: Request,
 ) -> Response {
+    if net::untrusted_forwarder(peer.ip(), request.headers(), &state.trusted_proxies) {
+        state
+            .forwarding
+            .untrusted_forwarder(peer.ip().to_canonical());
+    }
     let ip = net::client_ip(peer.ip(), request.headers(), &state.trusted_proxies);
     let span = tracing::Span::current();
     span.record("client_ip", tracing::field::display(ip));

@@ -423,10 +423,52 @@ format            = "json"                        # 或 "pretty"
 - `sync.public_url` 不是 `https://`。
 - `public` 模式下 `admin.trusted_proxies` 为空。
 - 仍然提供了初始管理员配置，但管理员已存在。
+- 请求经过反向代理，但代理不在 `trusted_proxies` 中：某个面第一次收到来自私网地址、带 `X-Forwarded-For`、来源不在该面 `trusted_proxies` 中的请求时告警，原因与处理见 §3.2。
+- CouchDB 被暴露：obsync 就绪后，在后台不带凭据访问一次 `sync.public_url` 的主机的 `5984` 端口（与 `doctor` 的 `exposure` 检查相同，超时 3 秒），得到 CouchDB 的响应时写一条 warn 日志与 `system.config_warning` 审计。只探测这一次、只从 obsync 所在的位置探测，没有告警不能证明 5984 没有暴露；需要时用 `doctor` 再查（§4.1）。
 
 ### 3.2 管理入口：`access`、`trusted_proxies`、`allowed_cidrs`、`public_url`
 
 **一句话**：这四项决定谁能打开控制台、能不能登录。填错的典型表现是“浏览器显示无法连接”（来源不在 `allowed_cidrs`）或“登录页能打开但登录失败”（`public_url` 和地址栏不一致）。设计见 [05 §2](05-admin-plane.md) 与 [03 §5.5](03-security.md)。
+
+**先理解：为什么需要 `trusted_proxies`**
+
+obsync 需要知道每个请求**真正来自哪个地址**，用在三个地方：
+
+- **`allowed_cidrs`**：`private` 时，只有来自这些网络的浏览器能打开控制台。
+- **防暴力破解**：密码或 token 输错的次数按来源地址累计，超过上限就暂时锁定这个地址（[03 §5.3](03-security.md)、[04 §6](04-sync-plane.md)）。
+- **日志、审计与告警**：例如管理员会话与设备最后一次连接的地址、“新地址登录管理员账号”告警。
+
+浏览器直接连接 obsync 时，连接的来源就是浏览器的地址，不需要任何配置。但经过反向代理或隧道时，连接是代理发起的：
+
+```
+浏览器（地址 A）  →  反向代理（地址 P）  →  obsync
+```
+
+obsync 只能看到连接来自 P。代理会在请求头 `X-Forwarded-For` 中写上“原始客户端是 A”。问题是**这个请求头谁都能写**：一个能直接连到 obsync 的人，可以发送
+
+```
+X-Forwarded-For: 192.168.1.10
+```
+
+冒充 `allowed_cidrs` 里的地址，或者每次换一个地址，绕过按地址的失败次数限制。所以 obsync 只在连接来自 `trusted_proxies` 中的地址时才相信这个请求头；来自其他地址的连接，请求头一律忽略，客户端地址就是连接的来源。
+
+**忘了填，或者填错了地址**时，不会有任何报错，同步与登录照常工作，但所有请求都被当作来自代理的地址 P：
+
+| 用途 | 结果 |
+|---|---|
+| `allowed_cidrs` | P 在其中时，任何经过代理的人都能打开控制台；P 不在其中时，所有人都打不开 |
+| 防暴力破解 | 所有人共用 P 一个地址：有人在外面乱试，会把你自己的设备一起锁住；按地址的限制也拦不住真正的攻击者 |
+| 日志、审计与告警 | 记录的都是 P；“新地址登录”告警不再触发，出了问题查不到真实来源 |
+
+为了发现这种情况，obsync 在同步面或管理面**第一次**收到“来自私网地址、带 `X-Forwarded-For`、但来源不在该面的 `trusted_proxies` 中”的请求时，写一条 warn 日志与 `system.config_warning` 审计（每个面在每次启动后最多一条）：
+
+```
+requests from 10.0.0.5 to the admin plane carry X-Forwarded-For, but 10.0.0.5 is not in admin.trusted_proxies, so client addresses are taken as 10.0.0.5; if it is your reverse proxy, add it to admin.trusted_proxies (docs/08 §3.2)
+```
+
+看到它时，确认消息中的地址是不是你的代理：是，就把它加入对应的 `trusted_proxies`；不是，说明有人在内网直接连接 obsync 并伪造请求头，obsync 已经忽略了它。来源是公网地址的请求不触发这条告警，因为公网上任何人都可以发送这个请求头。另外，`private` 时如果代理的地址既不在 `trusted_proxies` 也不在 `allowed_cidrs` 中，连接在读取请求之前就被关闭，obsync 看不到请求头，也就没有这条告警；这时的表现是浏览器无法连接，按下文的“先观察再填写”排查。同步面的 `sync.trusted_proxies` 按同样的规则工作，用于设备的连接。
+
+**自查**：在控制台查看你自己的管理员会话（我的账号 → 会话）或设备详情中的“最近地址”。显示的是你的手机或电脑的地址，说明配置正确；显示的是代理的地址，说明 `trusted_proxies` 没有填对。
 
 **obsync 如何判断一个请求**
 
