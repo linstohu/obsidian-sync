@@ -31,7 +31,7 @@ describe("describe", () => {
       "Old audit entries removed",
     );
     expect(auditSentence(row("system.started", { version: "0.1.0", access: "private" }))).toBe(
-      "obsync started",
+      "Obsync started",
     );
   });
 

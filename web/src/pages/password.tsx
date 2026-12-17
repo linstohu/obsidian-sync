@@ -3,8 +3,7 @@ import { useNavigate } from "@tanstack/react-router";
 import { useTranslation } from "react-i18next";
 import { toast } from "sonner";
 import { meQuery } from "@/auth/session";
-import { LanguageSwitch } from "@/components/language-switch";
-import { LogoMark } from "@/components/logo";
+import { AuthLayout } from "@/components/auth-layout";
 import { PasswordForm } from "@/components/password-form";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
 
@@ -14,8 +13,7 @@ export function ForcedPasswordPage() {
   const queryClient = useQueryClient();
   const navigate = useNavigate();
   return (
-    <div className="auth-backdrop flex min-h-svh flex-col items-center justify-center gap-6 p-6">
-      <LogoMark className="size-11 drop-shadow-sm" />
+    <AuthLayout>
       <Card className="w-full max-w-md shadow-lg shadow-primary/5">
         <CardHeader>
           <CardTitle role="heading" aria-level={1} className="text-xl">
@@ -33,7 +31,6 @@ export function ForcedPasswordPage() {
           />
         </CardContent>
       </Card>
-      <LanguageSwitch />
-    </div>
+    </AuthLayout>
   );
 }

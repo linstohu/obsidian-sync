@@ -3,7 +3,8 @@
 // of `zh-CN.ts` and by `i18n.test.ts`).
 export const en = {
   app: {
-    name: "obsync",
+    name: "Obsync",
+    tagline: "Self-hosted sync for Obsidian",
     loading: "Loading…",
   },
   language: {
@@ -57,8 +58,8 @@ export const en = {
     navigationBody: "Pages of the console.",
   },
   auth: {
-    title: "Sign in to obsync",
-    subtitle: "Administrator console",
+    title: "Sign in",
+    subtitle: "to the administrator console",
     username: "Username",
     password: "Password",
     signIn: "Sign in",
@@ -149,17 +150,17 @@ export const en = {
     reconnecting: "Live updates interrupted. Reconnecting…",
   },
   notReady: {
-    banner: "obsync is not ready yet, so devices cannot sync. {{reason}}",
-    title: "obsync is not ready",
-    body: "Devices get “service unavailable” until this is resolved. obsync keeps retrying and continues by itself; no restart is needed.",
+    banner: "Obsync is not ready yet, so devices cannot sync. {{reason}}",
+    title: "Obsync is not ready",
+    body: "Devices get “service unavailable” until this is resolved. Obsync keeps retrying and continues by itself; no restart is needed.",
     details: "Details",
     hint: "Next step",
-    starting: "obsync is starting.",
+    starting: "Obsync is starting.",
     reconciling: "Vaults are being brought up to date for the first time.",
     couchdb_name_resolution: "The CouchDB host name cannot be resolved.",
     couchdb_refused: "Nothing is listening at the CouchDB address.",
     couchdb_timeout: "CouchDB does not answer in time.",
-    couchdb_admin_rejected: "CouchDB rejects obsync's administrator credentials.",
+    couchdb_admin_rejected: "CouchDB rejects Obsync's administrator credentials.",
     couchdb_unsupported_version: "The CouchDB version is too old.",
     couchdb_unreachable: "CouchDB cannot be reached.",
     unknown: "Unknown cause ({{code}}).",
@@ -167,7 +168,7 @@ export const en = {
   banner: {
     couchdb: "CouchDB is unavailable. Devices cannot sync until it is back.",
     breaker:
-      "CouchDB keeps failing, so sync requests are paused briefly. obsync retries by itself; devices catch up afterwards.",
+      "CouchDB keeps failing, so sync requests are paused briefly. Obsync retries by itself; devices catch up afterwards.",
   },
   severity: {
     info: "Info",
@@ -179,7 +180,7 @@ export const en = {
     description: "Lockouts, alerts and administrator sign-ins.",
     lockouts: "Lockouts",
     lockoutsBody:
-      "Addresses and device logins with too many wrong passwords are refused for a while. Lockouts are kept in memory: restarting obsync lifts them all.",
+      "Addresses and device logins with too many wrong passwords are refused for a while. Lockouts are kept in memory: restarting Obsync lifts them all.",
     noLockouts: "Nothing is locked out.",
     lockedFor_one: "Locked · {{count}} min left",
     lockedFor_other: "Locked · {{count}} min left",
@@ -237,7 +238,7 @@ export const en = {
     lockout_set: "Address locked out",
     system_audit_purged: "Old audit entries removed",
     system_config_warning: "Configuration warning at startup",
-    system_started: "obsync started",
+    system_started: "Obsync started",
     system_restored: "Restored from a backup",
     sync_forbidden: "Sync request refused",
     user_created: "User {{subject}} created",
@@ -258,7 +259,7 @@ export const en = {
   actors: {
     admin: "Administrator",
     device: "Device",
-    system: "obsync",
+    system: "Obsync",
     cli: "Command line",
     anonymous: "Anonymous",
   },
@@ -349,7 +350,7 @@ export const en = {
     lastCompaction: "Last compacted {{when}}: {{before}} → {{after}}.",
     accounts: "Storage accounts",
     accountsBody:
-      "obsync forwards sync to CouchDB with this account. Devices never see it, so rotating it changes nothing on them.",
+      "Obsync forwards sync to CouchDB with this account. Devices never see it, so rotating it changes nothing on them.",
     accountState_active: "In use",
     accountState_pending: "Being created…",
     accountState_retiring: "Replaced; removed at {{time}}",
@@ -365,7 +366,7 @@ export const en = {
     database: "Database",
     lastError: "Last error",
     typeName: "Type {{name}} to confirm",
-    failingHint: "Setting up or checking this vault failed. obsync keeps retrying.",
+    failingHint: "Setting up or checking this vault failed. Obsync keeps retrying.",
   },
   devices: {
     title: "Devices",
@@ -443,7 +444,7 @@ export const en = {
       copy: "Copy",
       copied: "Copied.",
       copyAll: "Copy all",
-      e2ee: "Turn on end-to-end encryption on the device. Its passphrase stays on your devices; obsync never sees it.",
+      e2ee: "Turn on end-to-end encryption on the device. Its passphrase stays on your devices; Obsync never sees it.",
       next: "Next: wait for the device",
       waiting: "Waiting for the device to connect…",
       waitingBody:
@@ -507,13 +508,13 @@ export const en = {
     status: "Status",
     title: "System",
     description: "Versions, the CouchDB connection and the effective configuration.",
-    version: "obsync version",
+    version: "Obsync version",
     couchdb: "CouchDB",
     reachable: "Reachable",
     unreachable: "Unreachable",
     couchVersion: "Version {{version}}",
     unsupported: "Version {{version}} is older than the supported minimum {{minimum}}.",
-    nodeConfig: "Settings obsync maintains",
+    nodeConfig: "Settings Obsync maintains",
     setting: "Setting",
     expected: "Expected",
     actual: "Actual",
@@ -521,14 +522,14 @@ export const en = {
     checkStarted: "Check started; settings that differ are corrected.",
     config: "Configuration",
     configBody:
-      "Read-only. Edit the configuration file and restart obsync to change it. Secrets are not shown.",
+      "Read-only. Edit the configuration file and restart Obsync to change it. Secrets are not shown.",
     none: "none",
   },
   errors: {
     title: "Something went wrong",
     retry: "Try again",
     unknown: "Unexpected error ({{code}}). Try again; if it persists, check the server logs.",
-    network: "Cannot reach obsync. Check your connection and try again.",
+    network: "Cannot reach Obsync. Check your connection and try again.",
     http_error: "The server answered with an error ({{status}}).",
     internal: "Internal server error. The details are in the server logs.",
     unavailable: "Temporarily unavailable. Try again in a moment.",
