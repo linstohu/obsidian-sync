@@ -84,7 +84,7 @@ admin.access = "private"，trusted_proxies = [代理地址]，allowed_cidrs = [�
 >
 > ```sh
 > mkdir obsync && cd obsync
-> base=https://github.com/linstohu/obsidian-sync/releases/latest/download
+> base=https://github.com/linstohu/obsync/releases/latest/download
 > for f in compose.yaml config.example.toml obsync init.sh backup.sh restore.sh; do
 >   curl -fsSLO "$base/$f"
 > done
@@ -141,8 +141,8 @@ obsync 镜像基于 distroless（无 shell），以 uid 65532 运行；`/data` �
 **第 1 步 · 获取代码**
 
 ```sh
-git clone https://github.com/linstohu/obsidian-sync.git
-cd obsidian-sync/deploy          # 之后的命令都在这个目录执行
+git clone https://github.com/linstohu/obsync.git
+cd obsync/deploy          # 之后的命令都在这个目录执行
 ```
 
 **第 2 步 · 生成配置**
@@ -300,7 +300,7 @@ docker run --rm --privileged alpine sh -c 'echo kvm-clock > /sys/devices/system/
 ```sh
 cosign verify ghcr.io/linstohu/obsync:X.Y.Z \
   --certificate-oidc-issuer https://token.actions.githubusercontent.com \
-  --certificate-identity-regexp '^https://github\.com/linstohu/obsidian-sync/\.github/workflows/release\.yml@refs/tags/v'
+  --certificate-identity-regexp '^https://github\.com/linstohu/obsync/\.github/workflows/release\.yml@refs/tags/v'
 ```
 
 **查看 SBOM**：
@@ -685,7 +685,7 @@ docker compose logs -f obsync  # 出现 obsync ready 后按 Ctrl+C
 用发布的镜像安装时（§2.5），把第一行换成下载新版本的 `compose.yaml`，`up` 时不需要 `--build`（脚本有更新时一并下载）：
 
 ```sh
-curl -fsSLO https://github.com/linstohu/obsidian-sync/releases/latest/download/compose.yaml
+curl -fsSLO https://github.com/linstohu/obsync/releases/latest/download/compose.yaml
 docker compose pull
 docker compose down
 docker compose up -d
